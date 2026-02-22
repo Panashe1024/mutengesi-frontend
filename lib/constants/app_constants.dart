@@ -2,7 +2,7 @@
 class AppConstants {
   static const String appName = "mutengesi";
   static const String appTagline = "kutengesa nehunyanzvi";
-  static const String copyright = "© 2024 $appName";
+  static const String copyright = "© 2026 $appName";
 
   // Asset paths
   static const String textureImage = 'assets/textures/texture.jpg';

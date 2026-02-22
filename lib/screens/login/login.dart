@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:mutengesi/screens/admin/admin_shell.dart';
+import 'package:mutengesi/screens/admin/dashboard.dart';
 import 'package:mutengesi/screens/login/login_widgets.dart';
 import 'package:mutengesi/screens/test/test.dart';
 import '../../constants/colors.dart';
@@ -83,7 +85,10 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
             // Top Header Section - Only show for Web/Tablet
             if (!isMobile)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 16,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -148,7 +153,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                 ],
                               ),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
                                 decoration: BoxDecoration(
                                   color: veryDarkPurple.withOpacity(0.4),
                                   borderRadius: BorderRadius.circular(12),
@@ -179,7 +186,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                         fontWeight: FontWeight.bold,
                                         shadows: [
                                           Shadow(
-                                            color: veryDarkPurple.withOpacity(0.8),
+                                            color: veryDarkPurple.withOpacity(
+                                              0.8,
+                                            ),
                                             blurRadius: 6,
                                             offset: const Offset(0, 2),
                                           ),
@@ -222,7 +231,10 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                           controller: _emailController,
                           decoration: InputDecoration(
                             labelText: 'Email',
-                            prefixIcon: Icon(Icons.email_outlined, color: deepPurple),
+                            prefixIcon: Icon(
+                              Icons.email_outlined,
+                              color: deepPurple,
+                            ),
                             filled: true,
                             fillColor: kWhite,
                             border: OutlineInputBorder(
@@ -231,7 +243,10 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: vibrantOrange, width: 2),
+                              borderSide: BorderSide(
+                                color: vibrantOrange,
+                                width: 2,
+                              ),
                             ),
                             errorBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -261,7 +276,10 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                           obscureText: _obscurePassword,
                           decoration: InputDecoration(
                             labelText: 'Password',
-                            prefixIcon: Icon(Icons.fingerprint, color: deepPurple),
+                            prefixIcon: Icon(
+                              Icons.fingerprint,
+                              color: deepPurple,
+                            ),
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _obscurePassword
@@ -279,7 +297,10 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: vibrantOrange, width: 2),
+                              borderSide: BorderSide(
+                                color: vibrantOrange,
+                                width: 2,
+                              ),
                             ),
                             errorBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -314,7 +335,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
 
                         // Login button
                         ElevatedButton(
-                          onPressed: _isLoading ? null : _loginWithEmailAndPassword,
+                          onPressed: _isLoading
+                              ? null
+                              : _loginWithEmailAndPassword,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: vibrantOrange,
                             foregroundColor: kWhite,
@@ -331,7 +354,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                   height: 20,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(kWhite),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      kWhite,
+                                    ),
                                   ),
                                 )
                               : Text(
@@ -359,17 +384,24 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: () {},
-                                icon: Icon(Icons.g_mobiledata, color: deepPurple),
+                                icon: Icon(
+                                  Icons.g_mobiledata,
+                                  color: deepPurple,
+                                ),
                                 label: Text(
                                   "Google",
                                   style: TextStyle(color: deepPurple),
                                 ),
                                 style: OutlinedButton.styleFrom(
-                                  side: BorderSide(color: deepPurple.withOpacity(0.5)),
+                                  side: BorderSide(
+                                    color: deepPurple.withOpacity(0.5),
+                                  ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
                                 ),
                               ),
                             ),
@@ -381,7 +413,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                               width: 56,
                               height: 56,
                               child: ElevatedButton(
-                                onPressed: _authInProgress ? null : _authenticateWithBiometrics,
+                                onPressed: _authInProgress
+                                    ? null
+                                    : _authenticateWithBiometrics,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: deepPurple,
                                   shape: RoundedRectangleBorder(
@@ -419,11 +453,15 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                   style: TextStyle(color: deepPurple),
                                 ),
                                 style: OutlinedButton.styleFrom(
-                                  side: BorderSide(color: deepPurple.withOpacity(0.5)),
+                                  side: BorderSide(
+                                    color: deepPurple.withOpacity(0.5),
+                                  ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
                                 ),
                               ),
                             ),
@@ -440,7 +478,13 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             TextButton(
                               onPressed: () {
-                                // Navigate to signup screen
+                                Navigator.pushReplacement(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        const AdminShell(),
+                                  ),
+                                );
                               },
                               child: Text(
                                 "Sign Up",
@@ -463,9 +507,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
             Container(
               width: double.infinity,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [veryDarkPurple, darkPurple],
-                ),
+                gradient: LinearGradient(colors: [veryDarkPurple, darkPurple]),
               ),
               padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
               child: LayoutBuilder(
@@ -487,7 +529,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                       Wrap(
                         spacing: 16,
                         children: [
-                           IconButton(
+                          IconButton(
                             icon: FaIcon(
                               FontAwesomeIcons.instagram,
                               color: vibrantOrange,
@@ -501,7 +543,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             onPressed: () {},
                           ),
-                         
+
                           IconButton(
                             icon: FaIcon(
                               FontAwesomeIcons.facebook,
@@ -516,14 +558,13 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             onPressed: () {},
                           ),
-                           IconButton(
+                          IconButton(
                             icon: FaIcon(
                               FontAwesomeIcons.youtube,
                               color: kWhite,
                             ),
                             onPressed: () {},
                           ),
-                          
                         ],
                       ),
                     ],
