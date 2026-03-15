@@ -279,7 +279,7 @@ class _AddDialogState extends State<AddDialog> {
         value: isOnline,
         onChanged: (v) => setState(() => isOnline = v),
         title: const Text('Is online'),
-        activeColor: vibrantOrange,
+        activeThumbColor: vibrantOrange,
         contentPadding: EdgeInsets.zero,
       ),
     ];
@@ -364,7 +364,7 @@ class _AddDialogState extends State<AddDialog> {
     final safeValue = items.contains(value) ? value : items.first;
 
     return DropdownButtonFormField<String>(
-      value: safeValue,
+      initialValue: safeValue,
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon, color: deepPurple),

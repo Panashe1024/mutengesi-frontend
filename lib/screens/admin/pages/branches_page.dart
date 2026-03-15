@@ -52,7 +52,7 @@ class _BranchesPageState extends State<BranchesPage> {
     ].join(' ');
 
     final base = b.values.map((v) => (v ?? '').toString().toLowerCase()).join(' ');
-    return (base + ' ' + derived).contains(k);
+    return ('$base $derived').contains(k);
   }
 
   double _filterWidth(BuildContext context, double desktopWidth) {
@@ -81,7 +81,7 @@ class _BranchesPageState extends State<BranchesPage> {
       if (cat.isNotEmpty) categories.add(cat);
     }
 
-    List<String> _uniqueSorted(Set<String> set) => (set.toList()..sort());
+    List<String> uniqueSorted(Set<String> set) => (set.toList()..sort());
 
     final afterFilters = source.where((b) {
       final city = (b['city'] ?? '').toString().trim();
@@ -112,9 +112,9 @@ class _BranchesPageState extends State<BranchesPage> {
     final start = (pageIndex - 1) * pageSize;
     final pageRows = filtered.skip(start).take(pageSize).toList();
 
-    final safeCityItems = ['All', ..._uniqueSorted(cities)];
-    final safeOwnerItems = ['All', ..._uniqueSorted(owners)];
-    final safeCategoryItems = ['All', ..._uniqueSorted(categories)];
+    final safeCityItems = ['All', ...uniqueSorted(cities)];
+    final safeOwnerItems = ['All', ...uniqueSorted(owners)];
+    final safeCategoryItems = ['All', ...uniqueSorted(categories)];
 
     if (!safeCityItems.contains(cityFilter)) cityFilter = 'All';
     if (!safeOwnerItems.contains(ownerFilter)) ownerFilter = 'All';
@@ -619,7 +619,7 @@ class _Drop extends StatelessWidget {
     final safeValue = unique.contains(value) ? value : unique.first;
 
     return DropdownButtonFormField<String>(
-      value: safeValue,
+      initialValue: safeValue,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: label,
@@ -646,7 +646,7 @@ class _SortDrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DropdownButtonFormField<SortOrder>(
-      value: value,
+      initialValue: value,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Sort',
@@ -733,7 +733,7 @@ class _Pager extends StatelessWidget {
         SizedBox(
           width: 190,
           child: DropdownButtonFormField<int>(
-            value: pageSize,
+            initialValue: pageSize,
             isExpanded: true,
             decoration: InputDecoration(
               labelText: 'Rows per page',
@@ -796,7 +796,7 @@ List<Map<String, dynamic>> _dummyBranches() {
       'category': cat,
       'city': city,
       'suburb': suburb,
-      'address': '${(12 + i) % 99} ${suburb} Road',
+      'address': '${(12 + i) % 99} $suburb Road',
       'is_online': i % 3 != 0,
       if (i % 6 == 0)
         'force_no_logo': true

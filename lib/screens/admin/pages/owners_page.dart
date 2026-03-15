@@ -71,7 +71,7 @@ class _OwnersPageState extends State<OwnersPage> {
     ].join(' ').toLowerCase();
 
     final base = o.values.map((v) => (v ?? '').toString().toLowerCase()).join(' ');
-    return (base + ' ' + derived).contains(k);
+    return ('$base $derived').contains(k);
   }
 
   double _filterWidth(BuildContext context, double desktopWidth) {
@@ -620,7 +620,7 @@ class _Drop extends StatelessWidget {
     final safeValue = unique.contains(value) ? value : unique.first;
 
     return DropdownButtonFormField<String>(
-      value: safeValue,
+      initialValue: safeValue,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: label,
@@ -650,7 +650,7 @@ class _SortDrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DropdownButtonFormField<SortOrder>(
-      value: value,
+      initialValue: value,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Sort',
@@ -739,7 +739,7 @@ class _Pager extends StatelessWidget {
         SizedBox(
           width: 190,
           child: DropdownButtonFormField<int>(
-            value: pageSize,
+            initialValue: pageSize,
             isExpanded: true,
             decoration: InputDecoration(
               labelText: 'Rows per page',

@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:mutengesi/screens/admin/admin_shell.dart';
-import 'package:mutengesi/screens/admin/dashboard.dart';
 import 'package:mutengesi/screens/login/login_widgets.dart';
 import 'package:mutengesi/screens/test/test.dart';
+import 'package:mutengesi/widgets/auth_footer.dart';
 import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
+import 'package:mutengesi/screens/auth/register_screen.dart';
 
 class MutengesiLoginPage extends StatefulWidget {
   const MutengesiLoginPage({super.key});
@@ -476,13 +476,14 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                               "Don't have an account?",
                               style: TextStyle(color: darkPurple),
                             ),
+                            // In the Row where it says "Don't have an account?"
                             TextButton(
                               onPressed: () {
-                                Navigator.pushReplacement(
+                                Navigator.push(
                                   context,
                                   MaterialPageRoute(
                                     builder: (context) =>
-                                        const AdminShell(),
+                                        const RegisterScreen(),
                                   ),
                                 );
                               },
@@ -503,75 +504,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
               ),
             ),
 
-            // Footer Section
-            Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(colors: [veryDarkPurple, darkPurple]),
-              ),
-              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final isMobileFooter = constraints.maxWidth < 600;
-                  return Row(
-                    mainAxisAlignment: isMobileFooter
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.spaceBetween,
-                    children: [
-                      if (!isMobileFooter)
-                        Text(
-                          AppConstants.copyright,
-                          style: TextStyle(
-                            color: vibrantOrange,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      Wrap(
-                        spacing: 16,
-                        children: [
-                          IconButton(
-                            icon: FaIcon(
-                              FontAwesomeIcons.instagram,
-                              color: vibrantOrange,
-                            ),
-                            onPressed: () {},
-                          ),
-                          IconButton(
-                            icon: FaIcon(
-                              FontAwesomeIcons.whatsapp,
-                              color: vibrantOrange,
-                            ),
-                            onPressed: () {},
-                          ),
-
-                          IconButton(
-                            icon: FaIcon(
-                              FontAwesomeIcons.facebook,
-                              color: deepPurple.withOpacity(0.8),
-                            ),
-                            onPressed: () {},
-                          ),
-                          IconButton(
-                            icon: FaIcon(
-                              FontAwesomeIcons.tiktok,
-                              color: kWhite,
-                            ),
-                            onPressed: () {},
-                          ),
-                          IconButton(
-                            icon: FaIcon(
-                              FontAwesomeIcons.youtube,
-                              color: kWhite,
-                            ),
-                            onPressed: () {},
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
+            const AuthFooter(),
           ],
         ),
       ),

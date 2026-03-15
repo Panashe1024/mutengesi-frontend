@@ -180,7 +180,7 @@ class _AddDialogState extends State<AddDialog> {
               children: [
                 Switch(
                   value: isOnline,
-                  activeColor: vibrantOrange,
+                  activeThumbColor: vibrantOrange,
                   onChanged: (v) => setState(() => isOnline = v),
                 ),
                 const SizedBox(width: 6),

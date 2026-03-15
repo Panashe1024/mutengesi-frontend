@@ -93,16 +93,16 @@ class FrozenNumberTable extends StatelessWidget {
                         children: [
                           _HeaderRow(
                             height: headerHeight,
-                            children: headerCells,
                             style: headerTextStyle,
                             minCellWidth: minCellWidth,
+                            children: headerCells,
                           ),
                           for (int i = 0; i < rowCount; i++)
                             _Row(
                               height: rowHeight,
-                              children: buildRowCells(i),
                               style: cellTextStyle,
                               minCellWidth: minCellWidth,
+                              children: buildRowCells(i),
                             ),
                         ],
                       ),

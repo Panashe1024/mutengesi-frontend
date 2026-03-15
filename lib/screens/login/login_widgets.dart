@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:mutengesi/screens/home_screen.dart';
 import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/dialog.dart';
+import '../../services/auth_service.dart';
+import '../admin/admin_shell.dart';
 
 class LoginWidgetsMethods {
   final LocalAuthentication _localAuth = LocalAuthentication();
-  
-  // Email validation regex
+
   bool isValidEmail(String email) {
     return RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email);
   }
 
-  // Authenticate with device biometrics (fingerprint)
   Future<void> authenticateWithBiometrics({
     required Function(bool) onAuthInProgress,
     required BuildContext context,
@@ -22,19 +23,16 @@ class LoginWidgetsMethods {
     try {
       final bool isDeviceSupported = await _localAuth.isDeviceSupported();
       final bool canCheckBiometrics = await _localAuth.canCheckBiometrics;
-      
+
       List<BiometricType> availableBiometrics = <BiometricType>[];
       try {
         availableBiometrics = await _localAuth.getAvailableBiometrics();
-      } catch (e) {
-        // ignore; we'll handle as no biometrics
-      }
+      } catch (_) {}
 
       final bool hasBiometrics = availableBiometrics.isNotEmpty;
 
       if (!isDeviceSupported || !canCheckBiometrics || !hasBiometrics) {
         onAuthInProgress(false);
-        // Check if context is still mounted before showing dialog
         if (!context.mounted) return;
         SuccessDialog.showCenteredDialog(
           context: context,
@@ -57,7 +55,6 @@ class LoginWidgetsMethods {
 
       onAuthInProgress(false);
 
-      // Check if context is still mounted before showing dialog
       if (!context.mounted) return;
 
       if (didAuthenticate) {
@@ -67,10 +64,6 @@ class LoginWidgetsMethods {
           message: 'Fingerprint authentication successful.',
           icon: Icons.check_circle,
           iconColor: successGreen,
-          onPositivePressed: () {
-            Navigator.of(context).pop();
-            // Navigate to your dashboard
-          },
         );
       } else {
         SuccessDialog.showCenteredDialog(
@@ -83,7 +76,6 @@ class LoginWidgetsMethods {
       }
     } catch (e) {
       onAuthInProgress(false);
-      // Check if context is still mounted before showing dialog
       if (!context.mounted) return;
       SuccessDialog.showCenteredDialog(
         context: context,
@@ -95,23 +87,25 @@ class LoginWidgetsMethods {
     }
   }
 
-  // Simulate email/password login
-  Future<void> loginWithEmailAndPassword({
-    required GlobalKey<FormState> formKey,
-    required String email,
-    required String password,
-    required Function(bool) onLoading,
-    required BuildContext context,
-  }) async {
-    if (!formKey.currentState!.validate()) return;
+// In LoginWidgetsMethods.dart
+Future<void> loginWithEmailAndPassword({
+  required GlobalKey<FormState> formKey,
+  required String email,
+  required String password,
+  required Function(bool) onLoading,
+  required BuildContext context,
+}) async {
+  if (!formKey.currentState!.validate()) return;
 
-    onLoading(true);
-    await Future.delayed(const Duration(seconds: 2));
-    onLoading(false);
-    
-    // Check if context is still mounted before showing dialog
-    if (!context.mounted) return;
-    
+  onLoading(true);
+  
+  final result = await AuthService().login(email: email, password: password);
+  
+  onLoading(false);
+  
+  if (!context.mounted) return;
+  
+  if (result['success']) {
     SuccessDialog.showCenteredDialog(
       context: context,
       title: 'Success!',
@@ -120,8 +114,20 @@ class LoginWidgetsMethods {
       iconColor: successGreen,
       onPositivePressed: () {
         Navigator.of(context).pop();
-        // Navigate to your dashboard here
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+        );
       },
     );
+  } else {
+    SuccessDialog.showCenteredDialog(
+      context: context,
+      title: 'Login Failed',
+      message: result['message'] ?? 'Invalid credentials',
+      icon: Icons.error_outline,
+      iconColor: errorRed,
+    );
   }
+}
 }
