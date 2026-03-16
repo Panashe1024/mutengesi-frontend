@@ -6,8 +6,9 @@ import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
-import '../../screens/home_screen.dart';
+import '../home_screen.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/auth_step_indicator.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
   final String email;
@@ -143,7 +144,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
       backgroundColor: Colors.white,
       body: Stack(
         children: [
-          // Light gradient background (same as login and register)
+          // Light gradient background
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -158,196 +159,209 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
               ),
             ),
           ),
+          // Step indicator
+          Positioned(
+            top: 16,
+            left: 0,
+            right: 0,
+            child: AuthStepIndicator(
+              currentStep: 1,
+              email: widget.email,
+            ),
+          ),
           SafeArea(
             child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 500),
-                  child: FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: Container(
-                      padding: const EdgeInsets.all(32),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.8), // Semi‑transparent card
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 20,
-                            offset: const Offset(0, 5),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Logo
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [vibrantOrange, deepPurple],
+              child: Padding(
+                padding: const EdgeInsets.only(top: 60),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 500),
+                    child: FadeTransition(
+                      opacity: _fadeAnimation,
+                      child: Container(
+                        padding: const EdgeInsets.all(32),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.8),
+                          borderRadius: BorderRadius.circular(30),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black12,
+                              blurRadius: 20,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Logo
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [vibrantOrange, deepPurple],
+                                ),
+                                shape: BoxShape.circle,
                               ),
-                              shape: BoxShape.circle,
+                              child: const Icon(
+                                Icons.mark_email_read_rounded,
+                                color: Colors.white,
+                                size: 40,
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.mark_email_read_rounded,
-                              color: Colors.white,
-                              size: 40,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          Text(
-                            'Verify Your Email',
-                            style: GoogleFonts.pacifico(
-                              fontSize: 28,
-                              color: deepPurple,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Enter the 6-digit code sent to',
-                            style: GoogleFonts.poppins(
-                              fontSize: 16,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: deepPurple.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(30),
-                            ),
-                            child: Text(
-                              widget.email,
-                              style: GoogleFonts.poppins(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
+                            const SizedBox(height: 20),
+                            Text(
+                              'Verify Your Email',
+                              style: GoogleFonts.pacifico(
+                                fontSize: 28,
                                 color: deepPurple,
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 40),
-
-                          // Pin code field
-                          Container(
-                            height: 70,
-                            alignment: Alignment.center,
-                            child: Form(
-                              key: _formKey,
-                              child: PinCodeTextField(
-                                appContext: context,
-                                length: 6,
-                                controller: _otpController,
-                                keyboardType: TextInputType.number,
-                                animationType: AnimationType.fade,
-                                pinTheme: PinTheme(
-                                  shape: PinCodeFieldShape.box,
-                                  borderRadius: BorderRadius.circular(12),
-                                  fieldHeight: 48,
-                                  fieldWidth: 42,
-                                  activeFillColor: Colors.white,
-                                  inactiveFillColor: Colors.grey[50],
-                                  selectedFillColor: vibrantOrange.withOpacity(0.1),
-                                  activeColor: vibrantOrange,
-                                  inactiveColor: deepPurple.withOpacity(0.3),
-                                  selectedColor: vibrantOrange,
-                                ),
-                                textStyle: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+                            const SizedBox(height: 8),
+                            Text(
+                              'Enter the 6-digit code sent to',
+                              style: GoogleFonts.poppins(
+                                fontSize: 16,
+                                color: Colors.grey[600],
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: deepPurple.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(30),
+                              ),
+                              child: Text(
+                                widget.email,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
                                   color: deepPurple,
                                 ),
-                                enableActiveFill: true,
-                                validator: (value) {
-                                  if (value == null || value.length != 6) {
-                                    return 'Enter a valid 6-digit OTP';
-                                  }
-                                  return null;
-                                },
-                                onChanged: (value) {},
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 30),
+                            const SizedBox(height: 40),
 
-                          // Verify button
-                          SizedBox(
-                            width: double.infinity,
-                            height: 50,
-                            child: ElevatedButton(
-                              onPressed: _isLoading ? null : _verifyOtp,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: vibrantOrange,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(25),
+                            // Pin code field
+                            Container(
+                              height: 70,
+                              alignment: Alignment.center,
+                              child: Form(
+                                key: _formKey,
+                                child: PinCodeTextField(
+                                  appContext: context,
+                                  length: 6,
+                                  controller: _otpController,
+                                  keyboardType: TextInputType.number,
+                                  animationType: AnimationType.fade,
+                                  pinTheme: PinTheme(
+                                    shape: PinCodeFieldShape.box,
+                                    borderRadius: BorderRadius.circular(12),
+                                    fieldHeight: 48,
+                                    fieldWidth: 42,
+                                    activeFillColor: Colors.white,
+                                    inactiveFillColor: Colors.grey[50],
+                                    selectedFillColor: vibrantOrange.withOpacity(0.1),
+                                    activeColor: vibrantOrange,
+                                    inactiveColor: deepPurple.withOpacity(0.3),
+                                    selectedColor: vibrantOrange,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: deepPurple,
+                                  ),
+                                  enableActiveFill: true,
+                                  validator: (value) {
+                                    if (value == null || value.length != 6) {
+                                      return 'Enter a valid 6-digit OTP';
+                                    }
+                                    return null;
+                                  },
+                                  onChanged: (value) {},
                                 ),
-                                elevation: 3,
                               ),
-                              child: _isLoading
-                                  ? const CircularProgressIndicator(color: Colors.white)
-                                  : Text(
-                                      'Verify & Continue',
+                            ),
+                            const SizedBox(height: 30),
+
+                            // Verify button
+                            SizedBox(
+                              width: double.infinity,
+                              height: 50,
+                              child: ElevatedButton(
+                                onPressed: _isLoading ? null : _verifyOtp,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: vibrantOrange,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(25),
+                                  ),
+                                  elevation: 3,
+                                ),
+                                child: _isLoading
+                                    ? const CircularProgressIndicator(color: Colors.white)
+                                    : Text(
+                                        'Verify & Continue',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+
+                            // Resend section
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  _canResend ? "Didn't receive code? " : "Resend code in $_secondsRemaining s",
+                                  style: TextStyle(color: Colors.grey[600]),
+                                ),
+                                if (_canResend)
+                                  GestureDetector(
+                                    onTap: _isResendLoading ? null : _resendOtp,
+                                    child: Text(
+                                      ' Resend',
                                       style: GoogleFonts.poppins(
-                                        fontSize: 16,
+                                        color: vibrantOrange,
                                         fontWeight: FontWeight.bold,
+                                        fontSize: 16,
                                       ),
                                     ),
+                                  ),
+                                if (_isResendLoading)
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: vibrantOrange,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(height: 20),
+                            const SizedBox(height: 30),
 
-                          // Resend section
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                _canResend ? "Didn't receive code? " : "Resend code in $_secondsRemaining s",
+                            // Back to Register
+                            TextButton.icon(
+                              onPressed: () {
+                                Navigator.pop(context);
+                              },
+                              icon: Icon(Icons.arrow_back, color: Colors.grey[600]),
+                              label: Text(
+                                'Back to Register',
                                 style: TextStyle(color: Colors.grey[600]),
                               ),
-                              if (_canResend)
-                                GestureDetector(
-                                  onTap: _isResendLoading ? null : _resendOtp,
-                                  child: Text(
-                                    ' Resend',
-                                    style: GoogleFonts.poppins(
-                                      color: vibrantOrange,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                              if (_isResendLoading)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 8),
-                                  child: SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: vibrantOrange,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 30),
-
-                          // Back to Register
-                          TextButton.icon(
-                            onPressed: () {
-                              Navigator.pop(context); // back to register screen
-                            },
-                            icon: Icon(Icons.arrow_back, color: Colors.grey[600]),
-                            label: Text(
-                              'Back to Register',
-                              style: TextStyle(color: Colors.grey[600]),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

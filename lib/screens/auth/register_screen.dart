@@ -6,6 +6,7 @@ import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
 import 'otp_verification_screen.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/auth_step_indicator.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -58,7 +59,6 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     );
     _animationController.forward();
 
-    // Start auto-scroll after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startSliderAutoScroll();
     });
@@ -139,7 +139,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
       backgroundColor: Colors.white,
       body: Stack(
         children: [
-          // Light gradient background (same as login)
+          // Light gradient background
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -163,10 +163,25 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
               onPressed: () => Navigator.pop(context),
             ),
           ),
+          // Step indicator
+          Positioned(
+            top: 16,
+            left: 0,
+            right: 0,
+            child: AuthStepIndicator(
+              currentStep: 0,
+              email: _emailController.text.isNotEmpty ? _emailController.text : null,
+            ),
+          ),
           // Main content
           Center(
             child: SingleChildScrollView(
-              padding: EdgeInsets.all(isDesktop ? 32 : 16),
+              padding: EdgeInsets.only(
+                top: 60,
+                left: isDesktop ? 32 : 16,
+                right: isDesktop ? 32 : 16,
+                bottom: isDesktop ? 32 : 16,
+              ),
               child: Container(
                 constraints: BoxConstraints(maxWidth: isDesktop ? 1200 : 500),
                 child: Row(
@@ -188,7 +203,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
                             )),
                             child: Container(
                               margin: const EdgeInsets.only(right: 32),
-                              height: 550, // Fixed height to roughly match form card
+                              height: 550,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(30),
                                 boxShadow: [
@@ -308,7 +323,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
                       ),
                       const SizedBox(width: 32),
                     ],
-                    // Right side - Registration form (semi‑transparent background)
+                    // Right side - Registration form
                     Expanded(
                       flex: isDesktop ? 6 : 1,
                       child: FadeTransition(
@@ -318,7 +333,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
                           child: Container(
                             padding: EdgeInsets.all(isDesktop ? 40 : 24),
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.8), // Semi‑transparent, lets gradient show through
+                              color: Colors.white.withOpacity(0.8),
                               borderRadius: BorderRadius.circular(30),
                               boxShadow: [
                                 BoxShadow(
@@ -381,7 +396,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
                                           labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
                                           prefixIcon: Icon(Icons.email_outlined, color: vibrantOrange),
                                           filled: true,
-                                          fillColor: Colors.white, // Fields remain white for readability
+                                          fillColor: Colors.white,
                                           border: OutlineInputBorder(
                                             borderRadius: BorderRadius.circular(15),
                                             borderSide: BorderSide.none,
@@ -528,7 +543,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
           ),
         ],
       ),
-      bottomNavigationBar: const AuthFooter(), // Original footer gradient
+      bottomNavigationBar: const AuthFooter(),
     );
   }
 }
