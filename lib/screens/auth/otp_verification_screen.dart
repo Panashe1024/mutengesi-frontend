@@ -6,9 +6,10 @@ import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
-import '../home_screen.dart';
+import '../../screens/home_screen.dart';
+import '../../screens/onboarding/personal_details_screen.dart';
 import '../../widgets/auth_footer.dart';
-import '../../widgets/auth_step_indicator.dart';
+import '../../widgets/step_indicator.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
   final String email;
@@ -84,17 +85,20 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
     if (!mounted) return;
 
     if (result['success']) {
+      // Success – navigate to Personal Details (step 3)
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'Success!',
-        message: 'Your email has been verified. Welcome!',
+        message: 'Your email has been verified. Please complete your profile.',
         icon: Icons.check_circle,
         iconColor: successGreen,
         onPositivePressed: () {
           Navigator.of(context).pop();
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(builder: (context) => const HomeScreen()),
+            MaterialPageRoute(
+              builder: (context) => PersonalDetailsScreen(email: widget.email),
+            ),
           );
         },
       );
@@ -159,20 +163,17 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
               ),
             ),
           ),
-          // Step indicator
+          // Step indicator (Step 2)
           Positioned(
             top: 16,
             left: 0,
             right: 0,
-            child: AuthStepIndicator(
-              currentStep: 1,
-              email: widget.email,
-            ),
+            child: StepIndicator(currentStep: 2),
           ),
           SafeArea(
             child: Center(
               child: Padding(
-                padding: const EdgeInsets.only(top: 60),
+                padding: const EdgeInsets.only(top: 60), // space for step indicator
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
                   child: Container(

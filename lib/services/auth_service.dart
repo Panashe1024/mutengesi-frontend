@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
-import '../models/user.dart';
 
 class AuthService {
   static final AuthService _instance = AuthService._internal();
@@ -131,6 +130,116 @@ class AuthService {
     await deleteToken(); // Always clear token locally
     return _handleResponse(response);
   }
+
+  // Create owner (step 3)
+  Future<Map<String, dynamic>> createOwner({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String phone1,
+    String? phone2,
+  }) async {
+    final token = await getToken();
+    if (token == null) throw Exception('Not authenticated');
+
+    final response = await http.post(
+      Uri.parse(ApiConstants.owners),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode({
+        'first_name': firstName,
+        'last_name': lastName,
+        'email': email,
+        'phone1': phone1,
+        if (phone2 != null) 'phone2': phone2,
+      }),
+    );
+
+    return _handleResponse(response);
+  }
+
+  // Create business (step 4)
+  Future<Map<String, dynamic>> createBusiness({
+    required String businessName,
+    required String ownerEmail,
+    String? email,
+    String? phone,
+    String? website,
+    required String country,
+  }) async {
+    final token = await getToken();
+    if (token == null) throw Exception('Not authenticated');
+
+    final Map<String, dynamic> body = {
+      'business_name': businessName,
+      'owner_email': ownerEmail,
+      'country': country,
+    };
+    if (email != null && email.isNotEmpty) body['email'] = email;
+    if (phone != null && phone.isNotEmpty) body['phone'] = phone;
+    if (website != null && website.isNotEmpty) body['website'] = website;
+
+    final response = await http.post(
+      Uri.parse(ApiConstants.business),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode(body),
+    );
+
+    return _handleResponse(response);
+  }
+
+  Future<Map<String, dynamic>> createBranch({
+  required String branchId,
+  required String businessReference,
+  required String branchName,
+  required String branchCode,
+  required String ownerEmail,
+  String? address,
+  String? city,
+  String? suburb,
+  String? province,
+  String? country,
+  String? phoneNumber,
+  String? emailAddress,
+  required String branchType,
+  required int numberOfEmployees,
+}) async {
+  final token = await getToken();
+  if (token == null) throw Exception('Not authenticated');
+
+  final Map<String, dynamic> body = {
+    'branch_id': branchId,
+    'business_reference': businessReference,
+    'branch_name': branchName,
+    'branch_code': branchCode,
+    'owner_email': ownerEmail,
+    'branch_type': branchType,
+    'number_of_employees': numberOfEmployees,
+  };
+  if (address != null && address.isNotEmpty) body['address'] = address;
+  if (city != null && city.isNotEmpty) body['city'] = city;
+  if (suburb != null && suburb.isNotEmpty) body['suburb'] = suburb;
+  if (province != null && province.isNotEmpty) body['province'] = province;
+  if (country != null && country.isNotEmpty) body['country'] = country;
+  if (phoneNumber != null && phoneNumber.isNotEmpty) body['phone_number'] = phoneNumber;
+  if (emailAddress != null && emailAddress.isNotEmpty) body['email_address'] = emailAddress;
+
+  final response = await http.post(
+    Uri.parse(ApiConstants.branches),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    },
+    body: jsonEncode(body),
+  );
+
+  return _handleResponse(response);
+}
 
   // Handle API response according to your backend format
   Map<String, dynamic> _handleResponse(http.Response response) {

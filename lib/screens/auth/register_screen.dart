@@ -6,7 +6,7 @@ import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
 import 'otp_verification_screen.dart';
 import '../../widgets/auth_footer.dart';
-import '../../widgets/auth_step_indicator.dart';
+import '../../widgets/step_indicator.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -111,6 +111,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     if (!mounted) return;
 
     if (result['success']) {
+      // Normal flow – go to OTP
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -120,13 +121,29 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
         ),
       );
     } else {
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Registration Failed',
-        message: result['message'] ?? 'Please check your details and try again.',
-        icon: Icons.error_outline,
-        iconColor: errorRed,
-      );
+      // Check if the error indicates email already exists but not verified
+      // Backend should return a flag like 'needs_verification' or specific message
+      // For demonstration, we assume the backend returns a field 'needs_verification' in the error response
+      if (result['needs_verification'] == true) {
+        // Direct to OTP screen with the existing email
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OtpVerificationScreen(
+              email: _emailController.text.trim(),
+            ),
+          ),
+        );
+      } else {
+        // Show error dialog
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Registration Failed',
+          message: result['message'] ?? 'Please check your details and try again.',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
+        );
+      }
     }
   }
 
@@ -163,24 +180,21 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
               onPressed: () => Navigator.pop(context),
             ),
           ),
-          // Step indicator
+          // Step indicator (Step 1)
           Positioned(
             top: 16,
             left: 0,
             right: 0,
-            child: AuthStepIndicator(
-              currentStep: 0,
-              email: _emailController.text.isNotEmpty ? _emailController.text : null,
-            ),
+            child: StepIndicator(currentStep: 1),
           ),
           // Main content
           Center(
             child: SingleChildScrollView(
               padding: EdgeInsets.only(
-                top: 60,
+                top: 80, // space for step indicator
+                bottom: 80, // space above footer
                 left: isDesktop ? 32 : 16,
                 right: isDesktop ? 32 : 16,
-                bottom: isDesktop ? 32 : 16,
               ),
               child: Container(
                 constraints: BoxConstraints(maxWidth: isDesktop ? 1200 : 500),

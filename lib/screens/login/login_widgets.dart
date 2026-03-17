@@ -5,7 +5,6 @@ import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
-import '../admin/admin_shell.dart';
 
 class LoginWidgetsMethods {
   final LocalAuthentication _localAuth = LocalAuthentication();
