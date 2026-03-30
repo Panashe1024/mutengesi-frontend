@@ -1,19 +1,32 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:country_picker/country_picker.dart';
 
 import '../../constants/colors.dart';
-import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/country_flag_image.dart';
+import '../../widgets/modern_back_button.dart';
 import '../../widgets/step_indicator.dart';
-import 'business_details_screen.dart'; // <-- added import
+import 'business_details_screen.dart';
 
 class PersonalDetailsScreen extends StatefulWidget {
   final String email;
+  final Map<String, dynamic>? initialData;
+  final int maxEnabledStep;
+  final Map<String, dynamic>? businessDataForSave;
+  final List<Map<String, dynamic>>? branchesDataForSave;
 
-  const PersonalDetailsScreen({super.key, required this.email});
+  const PersonalDetailsScreen({
+    super.key,
+    required this.email,
+    this.initialData,
+    this.maxEnabledStep = 3,
+    this.businessDataForSave,
+    this.branchesDataForSave,
+  });
 
   @override
   State<PersonalDetailsScreen> createState() => _PersonalDetailsScreenState();
@@ -45,6 +58,21 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
     _selectedCountry = CountryService().findByCode('ZW')!;
     _selectedCountry2 = CountryService().findByCode('ZW')!;
 
+    // Prefill if initialData exists
+    if (widget.initialData != null) {
+      _firstNameController.text = widget.initialData!['first_name'] ?? '';
+      _lastNameController.text = widget.initialData!['last_name'] ?? '';
+      final phone1 = widget.initialData!['phone1'] ?? '';
+      final phone2 = widget.initialData!['phone2'] ?? '';
+
+      if (phone1.isNotEmpty) {
+        _parseAndSetPhone(phone1, isPrimary: true);
+      }
+      if (phone2.isNotEmpty) {
+        _parseAndSetPhone(phone2, isPrimary: false);
+      }
+    }
+
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
@@ -54,8 +82,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
       CurvedAnimation(parent: _animationController, curve: Curves.easeIn),
     );
 
-    _slideAnimation =
-        Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
+    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
 
@@ -90,39 +117,40 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
     _fullPhoneNumber2 = '+${_selectedCountry2.phoneCode}$localNumber';
   }
 
-  InputDecoration _modernInputDecoration({
-    required String label,
-    required IconData icon,
-    String? hint,
-    bool readOnlyStyle = false,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      labelStyle: TextStyle(
-        color: deepPurple.withOpacity(0.7),
-      ),
-      prefixIcon: Icon(icon, color: vibrantOrange),
-      filled: true,
-      fillColor: readOnlyStyle ? Colors.grey[100] : Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15),
-        borderSide: BorderSide(color: vibrantOrange, width: 2),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15),
-        borderSide: BorderSide(color: errorRed, width: 1.2),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15),
-        borderSide: BorderSide(color: errorRed, width: 1.6),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    );
+  void _parseAndSetPhone(String phone, {required bool isPrimary}) {
+    final allCountries = CountryService().getAll();
+    if (!phone.startsWith('+')) {
+      if (isPrimary) {
+        _phoneNumberController.text = phone;
+      } else {
+        _phone2Controller.text = phone;
+      }
+      return;
+    }
+
+    final digits = phone.substring(1);
+    final sortedCountries = List<Country>.from(allCountries)
+      ..sort((a, b) => b.phoneCode.length.compareTo(a.phoneCode.length));
+
+    for (final country in sortedCountries) {
+      if (digits.startsWith(country.phoneCode)) {
+        final localNumber = digits.substring(country.phoneCode.length);
+        if (isPrimary) {
+          _selectedCountry = country;
+          _phoneNumberController.text = localNumber;
+        } else {
+          _selectedCountry2 = country;
+          _phone2Controller.text = localNumber;
+        }
+        return;
+      }
+    }
+
+    if (isPrimary) {
+      _phoneNumberController.text = phone;
+    } else {
+      _phone2Controller.text = phone;
+    }
   }
 
   Future<void> _showCompactCountryPicker({
@@ -262,9 +290,10 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                   ),
                                   child: Row(
                                     children: [
-                                      Text(
-                                        country.flagEmoji,
-                                        style: const TextStyle(fontSize: 16),
+                                      CountryFlagImage(
+                                        countryCode: country.countryCode,
+                                        width: 22,
+                                        height: 16,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -346,9 +375,10 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    selectedCountry.flagEmoji,
-                    style: const TextStyle(fontSize: 18),
+                  CountryFlagImage(
+                    countryCode: selectedCountry.countryCode,
+                    width: 24,
+                    height: 18,
                   ),
                   const SizedBox(width: 6),
                   Text(
@@ -426,12 +456,11 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
 
     setState(() => _isLoading = true);
 
-    final result = await AuthService().createOwner(
+    final result = await AuthService().savePersonalDetails(
       firstName: _firstNameController.text.trim(),
       lastName: _lastNameController.text.trim(),
-      email: widget.email,
       phone1: _fullPhoneNumber!,
-      phone2: _fullPhoneNumber2,
+      phone2: _fullPhoneNumber2, // may be null
     );
 
     setState(() => _isLoading = false);
@@ -439,10 +468,11 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
     if (!mounted) return;
 
     if (result['success']) {
+      // Show success message then navigate directly to BusinessDetailsScreen
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'Success!',
-        message: 'Personal details saved. Proceed to business details.',
+        message: result['message']?.toString() ?? '',
         icon: Icons.check_circle,
         iconColor: successGreen,
         onPositivePressed: () {
@@ -451,7 +481,12 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
-              builder: (context) => BusinessDetailsScreen(email: widget.email),
+              builder: (context) => BusinessDetailsScreen(
+                email: widget.email,
+                initialData: widget.businessDataForSave,
+                branchesDataForSave: widget.branchesDataForSave,
+                maxEnabledStep: math.max(widget.maxEnabledStep, 4),
+              ),
             ),
           );
         },
@@ -460,7 +495,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'Failed to save',
-        message: result['message'] ?? 'Please check your details.',
+        message: result['message']?.toString() ?? '',
         icon: Icons.error_outline,
         iconColor: errorRed,
       );
@@ -476,7 +511,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
       backgroundColor: Colors.white,
       body: Stack(
         children: [
-          // Original background kept
+          // Background gradient
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -493,21 +528,9 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
           ),
 
           // Back button
-          Positioned(
-            top: 16,
-            left: 16,
-            child: IconButton(
-              icon: Icon(Icons.arrow_back, color: deepPurple, size: 28),
-              onPressed: () => Navigator.pop(context),
-            ),
-          ),
-
-          // Step indicator
-          const Positioned(
-            top: 16,
-            left: 0,
-            right: 0,
-            child: StepIndicator(currentStep: 3),
+          ModernBackButton(
+            topOffset: 8,
+            onPressed: () => Navigator.pop(context),
           ),
 
           Center(
@@ -540,6 +563,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          // Icon
                           Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
@@ -575,6 +599,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                             key: _formKey,
                             child: Column(
                               children: [
+                                // First Name
                                 TextFormField(
                                   controller: _firstNameController,
                                   decoration: InputDecoration(
@@ -582,8 +607,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                     labelStyle: TextStyle(
                                       color: deepPurple.withOpacity(0.7),
                                     ),
-                                    prefixIcon:
-                                        Icon(Icons.person, color: vibrantOrange),
+                                    prefixIcon: Icon(Icons.person, color: vibrantOrange),
                                     filled: true,
                                     fillColor: Colors.white,
                                     border: OutlineInputBorder(
@@ -607,6 +631,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                 ),
                                 const SizedBox(height: 16),
 
+                                // Last Name
                                 TextFormField(
                                   controller: _lastNameController,
                                   decoration: InputDecoration(
@@ -614,8 +639,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                     labelStyle: TextStyle(
                                       color: deepPurple.withOpacity(0.7),
                                     ),
-                                    prefixIcon:
-                                        Icon(Icons.person, color: vibrantOrange),
+                                    prefixIcon: Icon(Icons.person, color: vibrantOrange),
                                     filled: true,
                                     fillColor: Colors.white,
                                     border: OutlineInputBorder(
@@ -639,27 +663,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                 ),
                                 const SizedBox(height: 16),
 
-                                // Email field kept as before
-                                TextFormField(
-                                  initialValue: widget.email,
-                                  readOnly: true,
-                                  decoration: InputDecoration(
-                                    labelText: 'Email',
-                                    labelStyle: TextStyle(
-                                      color: deepPurple.withOpacity(0.7),
-                                    ),
-                                    prefixIcon:
-                                        Icon(Icons.email, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.grey[100],
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
+                                // Phone Number
                                 Align(
                                   alignment: Alignment.centerLeft,
                                   child: Text(
@@ -689,6 +693,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                 ),
                                 const SizedBox(height: 16),
 
+                                // Secondary Phone (optional)
                                 Align(
                                   alignment: Alignment.centerLeft,
                                   child: Text(
@@ -719,6 +724,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                 ),
                                 const SizedBox(height: 30),
 
+                                // Submit button
                                 SizedBox(
                                   width: double.infinity,
                                   height: 50,
@@ -754,6 +760,21 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                   ),
                 ),
               ),
+            ),
+          ),
+          // Step indicator
+          Positioned(
+            top: 16,
+            left: 0,
+            right: 0,
+            child: StepIndicator(
+              currentStep: 3,
+              email: widget.email,
+              allowNavigation: true,
+              maxEnabledStep: widget.maxEnabledStep,
+              personalDataOverride: widget.initialData,
+              businessDataOverride: widget.businessDataForSave,
+              branchesDataOverride: widget.branchesDataForSave,
             ),
           ),
         ],

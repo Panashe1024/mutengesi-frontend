@@ -4,9 +4,11 @@ import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
+import '../onboarding/onboarding_router.dart';
 import 'otp_verification_screen.dart';
 import '../../widgets/auth_footer.dart';
 import '../../widgets/step_indicator.dart';
+import '../../widgets/modern_back_button.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -100,9 +102,63 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
 
     setState(() => _isLoading = true);
 
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
+    final loginResult = await AuthService().login(
+      email: email,
+      password: password,
+    );
+
+    if (!mounted) return;
+
+    if (loginResult['success'] == true) {
+      final statusResult = await AuthService().getOnboardingStatus();
+      setState(() => _isLoading = false);
+
+      if (!mounted) return;
+
+      if (statusResult['success'] == true) {
+        _navigateFromOnboardingStatus(
+          email: email,
+          statusData: statusResult['data'],
+        );
+      } else {
+        _navigateFromOnboardingData(
+          email: email,
+          onboarding: loginResult['data']?['onboarding'],
+        );
+      }
+      return;
+    }
+
+    if (loginResult['needs_verification'] == true) {
+      final resendResult = await AuthService().resendOtp(email: email);
+      setState(() => _isLoading = false);
+
+      if (!mounted) return;
+
+      if (resendResult['success'] == true) {
+        _showOtpRedirectDialog(
+          title: 'Message',
+          message: resendResult['message']?.toString() ?? '',
+          email: email,
+        );
+      } else {
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message: resendResult['message']?.toString() ?? '',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
+        );
+      }
+      return;
+    }
+
     final result = await AuthService().register(
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
+      email: email,
+      password: password,
       passwordConfirmation: _confirmPasswordController.text,
     );
 
@@ -111,40 +167,104 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     if (!mounted) return;
 
     if (result['success']) {
-      // Normal flow – go to OTP
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => OtpVerificationScreen(
-            email: _emailController.text.trim(),
-          ),
-        ),
+      _showOtpRedirectDialog(
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
+        email: email,
+      );
+    } else if (result['needs_verification'] == true) {
+      _showOtpRedirectDialog(
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
+        email: email,
+      );
+    } else if (result['email_taken'] == true) {
+      SuccessDialog.showCenteredDialog(
+        context: context,
+        title: 'Message',
+        message: loginResult['message']?.toString() ?? '',
+        icon: Icons.error_outline,
+        iconColor: errorRed,
       );
     } else {
-      // Check if the error indicates email already exists but not verified
-      // Backend should return a flag like 'needs_verification' or specific message
-      // For demonstration, we assume the backend returns a field 'needs_verification' in the error response
-      if (result['needs_verification'] == true) {
-        // Direct to OTP screen with the existing email
+      SuccessDialog.showCenteredDialog(
+        context: context,
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
+        icon: Icons.error_outline,
+        iconColor: errorRed,
+      );
+    }
+  }
+
+  void _showOtpRedirectDialog({
+    required String title,
+    required String message,
+    required String email,
+  }) {
+    SuccessDialog.showCenteredDialog(
+      context: context,
+      title: title,
+      message: message,
+      icon: Icons.mark_email_read,
+      iconColor: vibrantOrange,
+      onPositivePressed: () {
+        Navigator.of(context).pop();
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (context) => OtpVerificationScreen(
-              email: _emailController.text.trim(),
-            ),
+            builder: (context) => OtpVerificationScreen(email: email),
           ),
         );
-      } else {
-        // Show error dialog
-        SuccessDialog.showCenteredDialog(
-          context: context,
-          title: 'Registration Failed',
-          message: result['message'] ?? 'Please check your details and try again.',
-          icon: Icons.error_outline,
-          iconColor: errorRed,
-        );
-      }
+      },
+    );
+  }
+
+  void _navigateFromOnboardingData({
+    required String email,
+    required dynamic onboarding,
+  }) {
+    if (onboarding is Map<String, dynamic>) {
+      final nextScreen = OnboardingRouter.getScreen(
+        currentStep: onboarding['current_step'] ?? 1,
+        email: email,
+        businessReference: onboarding['business_data']?['business_reference'],
+        personalData: onboarding['personal_data'],
+        businessData: onboarding['business_data'],
+        branchesData: onboarding['branches_data'],
+      );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => nextScreen),
+      );
+      return;
     }
+
+    _navigateFromOnboardingStatus(
+      email: email,
+      statusData: null,
+    );
+  }
+
+  void _navigateFromOnboardingStatus({
+    required String email,
+    required dynamic statusData,
+  }) {
+    final data = statusData is Map<String, dynamic>
+        ? statusData
+        : <String, dynamic>{};
+    final nextScreen = OnboardingRouter.getScreen(
+      currentStep: data['current_step'] ?? 0,
+      email: email,
+      businessReference: data['business_data']?['business_reference'],
+      personalData: data['personal_data'],
+      businessData: data['business_data'],
+      branchesData: data['branches_data'],
+    );
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => nextScreen),
+    );
   }
 
   @override
@@ -172,16 +292,12 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
             ),
           ),
           // Back button
-          Positioned(
-            top: 16,
-            left: 16,
-            child: IconButton(
-              icon: Icon(Icons.arrow_back, color: deepPurple, size: 28),
-              onPressed: () => Navigator.pop(context),
-            ),
+          ModernBackButton(
+            topOffset: 8,
+            onPressed: () => Navigator.pop(context),
           ),
           // Step indicator (Step 1)
-          Positioned(
+          const Positioned(
             top: 16,
             left: 0,
             right: 0,
@@ -191,8 +307,8 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
           Center(
             child: SingleChildScrollView(
               padding: EdgeInsets.only(
-                top: 80, // space for step indicator
-                bottom: 80, // space above footer
+                top: 80,
+                bottom: 80,
                 left: isDesktop ? 32 : 16,
                 right: isDesktop ? 32 : 16,
               ),

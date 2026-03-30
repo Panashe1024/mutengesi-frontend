@@ -11,4 +11,12 @@ class ApiConstants {
   static const String owners = '$baseUrl/owners';
   static const String business = '$baseUrl/businesses';
   static const String branches = '$baseUrl/branches';
+  static const String onboardingStatus = '$baseUrl/onboarding/status';
+  static const String onboardingPersonal = '$baseUrl/onboarding/personal';
+  static const String onboardingBusiness = '$baseUrl/onboarding/business';
+  static const String onboardingBranches = '$baseUrl/onboarding/branches';
+  static const String onboardingConfirm = '$baseUrl/onboarding/confirm';
+
+  static const String countryCities =
+      'https://countriesnow.space/api/v0.1/countries/cities';
 }

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:mutengesi/screens/home_screen.dart';
 import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
+import '../auth/otp_verification_screen.dart';
+import '../onboarding/onboarding_router.dart';
 
 class LoginWidgetsMethods {
   final LocalAuthentication _localAuth = LocalAuthentication();
@@ -86,47 +87,70 @@ class LoginWidgetsMethods {
     }
   }
 
-// In LoginWidgetsMethods.dart
-Future<void> loginWithEmailAndPassword({
-  required GlobalKey<FormState> formKey,
-  required String email,
-  required String password,
-  required Function(bool) onLoading,
-  required BuildContext context,
-}) async {
-  if (!formKey.currentState!.validate()) return;
+  Future<void> loginWithEmailAndPassword({
+    required GlobalKey<FormState> formKey,
+    required String email,
+    required String password,
+    required Function(bool) onLoading,
+    required BuildContext context,
+  }) async {
+    if (!formKey.currentState!.validate()) return;
 
-  onLoading(true);
-  
-  final result = await AuthService().login(email: email, password: password);
-  
-  onLoading(false);
-  
-  if (!context.mounted) return;
-  
-  if (result['success']) {
-    SuccessDialog.showCenteredDialog(
-      context: context,
-      title: 'Success!',
-      message: 'Login successful!',
-      icon: Icons.check_circle,
-      iconColor: successGreen,
-      onPositivePressed: () {
-        Navigator.of(context).pop();
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
+    onLoading(true);
+
+    final trimmedEmail = email.trim();
+    final result = await AuthService().login(
+      email: trimmedEmail,
+      password: password,
+    );
+
+    onLoading(false);
+
+    if (!context.mounted) return;
+
+    if (result['success']) {
+      final onboarding = result['data']?['onboarding'];
+      final nextScreen = OnboardingRouter.getScreen(
+        currentStep: onboarding?['current_step'] ?? 0,
+        email: trimmedEmail,
+        businessReference: onboarding?['business_data']?['business_reference'],
+        personalData: onboarding?['personal_data'],
+        businessData: onboarding?['business_data'],
+        branchesData: onboarding?['branches_data'],
+      );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => nextScreen),
+      );
+    } else {
+      // Check if the error indicates unverified email
+      if (result['needs_verification'] == true) {
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message: result['message']?.toString() ?? '',
+          icon: Icons.mark_email_read,
+          iconColor: vibrantOrange,
+          onPositivePressed: () {
+            Navigator.of(context).pop();
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(
+                builder: (context) =>
+                    OtpVerificationScreen(email: trimmedEmail),
+              ),
+            );
+          },
         );
-      },
-    );
-  } else {
-    SuccessDialog.showCenteredDialog(
-      context: context,
-      title: 'Login Failed',
-      message: result['message'] ?? 'Invalid credentials',
-      icon: Icons.error_outline,
-      iconColor: errorRed,
-    );
+      } else {
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message: result['message']?.toString() ?? '',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
+        );
+      }
+    }
   }
-}
 }

@@ -1,22 +1,30 @@
+import 'package:country_picker/country_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:country_picker/country_picker.dart';
 
 import '../../constants/colors.dart';
-import '../../constants/app_constants.dart';
-import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/country_flag_image.dart';
+import '../../widgets/modern_back_button.dart';
 import '../../widgets/step_indicator.dart';
+import 'review_screen.dart';
 
 class BranchDetailsScreen extends StatefulWidget {
-  final String email; // authenticated user's email
-  final String businessReference; // from previous screen
+  final String email;
+  final String? businessReference;
+  final Map<String, dynamic>? initialData;
+  final Map<String, dynamic>? businessDataForSave;
+  final int maxEnabledStep;
 
   const BranchDetailsScreen({
     super.key,
     required this.email,
-    required this.businessReference,
+    this.businessReference,
+    this.initialData,
+    this.businessDataForSave,
+    this.maxEnabledStep = 5,
   });
 
   @override
@@ -26,30 +34,22 @@ class BranchDetailsScreen extends StatefulWidget {
 class _BranchDetailsScreenState extends State<BranchDetailsScreen>
     with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
-
-  // Controllers for all fields
-  final _branchIdController = TextEditingController();
   final _branchNameController = TextEditingController();
-  final _branchCodeController = TextEditingController();
-  final _ownerEmailController = TextEditingController();
+  final _numberOfEmployeesController = TextEditingController();
   final _addressController = TextEditingController();
-  final _cityController = TextEditingController();
   final _suburbController = TextEditingController();
-  final _provinceController = TextEditingController();
-  final _countryController = TextEditingController();
   final _phoneNumberController = TextEditingController();
   final _emailAddressController = TextEditingController();
-  final _numberOfEmployeesController = TextEditingController();
 
-  // Dropdown for branch type
   String? _selectedBranchType;
-  final List<String> _branchTypes = ['Retail', 'Warehouse', 'Office'];
-
-  // Phone country code
+  final _branchTypes = ['Retail', 'Warehouse', 'Office'];
+  late Country _selectedLocationCountry;
   late Country _selectedPhoneCountry;
+  String? _selectedCity;
+  List<String> _countryCities = const [];
   String? _fullPhoneNumber;
-
   bool _isLoading = false;
+  bool _isLoadingCities = false;
 
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
@@ -58,72 +58,148 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   @override
   void initState() {
     super.initState();
+    final allCountries = CountryService().getAll();
+    final zw = CountryService().findByCode('ZW') ?? allCountries.first;
+    _selectedPhoneCountry = zw;
+    _selectedLocationCountry = zw;
 
-    // Default to Zimbabwe for phone
-    _selectedPhoneCountry = CountryService().findByCode('ZW')!;
+    final d = widget.initialData;
+    if (d != null) {
+      _branchNameController.text = _pickString(d, ['branch_name', 'name']) ?? '';
+      _selectedBranchType = _pickString(d, ['branch_type']);
+      final employees = d['number_of_employees'] ?? d['numberOfEmployees'];
+      if (employees != null) _numberOfEmployeesController.text = employees.toString();
+      _addressController.text = _pickString(d, ['address']) ?? '';
+      _suburbController.text = _pickString(d, ['suburb']) ?? '';
+      _emailAddressController.text = _pickString(d, ['email_address', 'email']) ?? '';
 
-    // Prefill owner email with authenticated email
-    _ownerEmailController.text = widget.email;
+      final countryName = _pickString(d, ['country']);
+      if (countryName != null) {
+        final match = allCountries.where(
+          (country) => country.name.toLowerCase() == countryName.toLowerCase(),
+        );
+        if (match.isNotEmpty) _selectedLocationCountry = match.first;
+      }
+
+      final city = _pickString(d, ['city']);
+      if (city != null) {
+        _selectedCity = city;
+      }
+
+      final phone = _pickString(d, ['phone_number', 'phone']);
+      if (phone != null && phone.isNotEmpty) _parseAndSetPhone(phone, allCountries);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadCitiesForCountry(keepCurrentCity: true);
+    });
 
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
     );
-
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeIn),
     );
-
-    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
-
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.1),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
     _animationController.forward();
   }
 
   @override
   void dispose() {
-    _branchIdController.dispose();
     _branchNameController.dispose();
-    _branchCodeController.dispose();
-    _ownerEmailController.dispose();
+    _numberOfEmployeesController.dispose();
     _addressController.dispose();
-    _cityController.dispose();
     _suburbController.dispose();
-    _provinceController.dispose();
-    _countryController.dispose();
     _phoneNumberController.dispose();
     _emailAddressController.dispose();
-    _numberOfEmployeesController.dispose();
     _animationController.dispose();
     super.dispose();
   }
 
-  void _updateFullPhoneNumber() {
-    final localNumber = _phoneNumberController.text.trim();
-    if (localNumber.isEmpty) {
-      _fullPhoneNumber = null;
-      return;
+  String? _pickString(Map<String, dynamic> data, List<String> keys) {
+    for (final key in keys) {
+      final value = data[key];
+      if (value == null) continue;
+      final text = value.toString().trim();
+      if (text.isNotEmpty) return text;
     }
-    _fullPhoneNumber = '+${_selectedPhoneCountry.phoneCode}$localNumber';
+    return null;
   }
 
-  Future<void> _showCountryPickerForPhone() async {
-    final allCountries = CountryService().getAll();
+  void _parseAndSetPhone(String phone, List<Country> allCountries) {
+    if (!phone.startsWith('+')) {
+      _phoneNumberController.text = phone;
+      return;
+    }
+    final digits = phone.substring(1);
+    final sorted = List<Country>.from(allCountries)
+      ..sort((a, b) => b.phoneCode.length.compareTo(a.phoneCode.length));
+    for (final country in sorted) {
+      if (digits.startsWith(country.phoneCode)) {
+        _selectedPhoneCountry = country;
+        _phoneNumberController.text = digits.substring(country.phoneCode.length);
+        _updateFullPhoneNumber();
+        return;
+      }
+    }
+    _phoneNumberController.text = phone;
+  }
 
-    showModalBottomSheet(
+  void _updateFullPhoneNumber() {
+    final local = _phoneNumberController.text.trim();
+    _fullPhoneNumber = local.isEmpty ? null : '+${_selectedPhoneCountry.phoneCode}$local';
+  }
+
+  Future<void> _loadCitiesForCountry({bool keepCurrentCity = false}) async {
+    final currentCity = keepCurrentCity ? _selectedCity : null;
+    setState(() {
+      _isLoadingCities = true;
+      _countryCities = const [];
+      _selectedCity = null;
+    });
+
+    final cities = await AuthService().fetchCountryCities(
+      country: _selectedLocationCountry.name,
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      _countryCities = cities;
+      _isLoadingCities = false;
+      if (cities.isNotEmpty) {
+        if (currentCity != null && cities.contains(currentCity)) {
+          _selectedCity = currentCity;
+        }
+      } else if (currentCity != null && currentCity.isNotEmpty) {
+        _countryCities = [currentCity];
+        _selectedCity = currentCity;
+      }
+    });
+  }
+
+  Future<Country?> _showCountryPickerSheet({
+    required Country current,
+    required bool showPhoneCode,
+  }) async {
+    final allCountries = CountryService().getAll();
+    Country? selected;
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        final searchController = TextEditingController();
-        List<Country> filteredCountries = List<Country>.from(allCountries);
-
+      builder: (ctx) {
+        final searchCtrl = TextEditingController();
+        List<Country> filtered = List<Country>.from(allCountries);
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (ctx, setModal) {
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
                 left: 16,
                 right: 16,
                 top: 16,
@@ -132,127 +208,76 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                 child: Material(
                   color: Colors.transparent,
                   child: Container(
-                    width: 180,
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.45,
-                    ),
+                    width: showPhoneCode ? 220 : 240,
+                    constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.5),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.14),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
                     ),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const SizedBox(height: 10),
-                        Container(
-                          width: 32,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade300,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
                         const SizedBox(height: 10),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: TextField(
-                            controller: searchController,
-                            autofocus: true,
-                            style: GoogleFonts.poppins(fontSize: 12),
+                            controller: searchCtrl,
                             onChanged: (value) {
                               final query = value.trim().toLowerCase();
-                              setModalState(() {
-                                filteredCountries = allCountries.where((country) {
+                              setModal(() {
+                                filtered = allCountries.where((country) {
                                   return country.name.toLowerCase().contains(query) ||
-                                      country.phoneCode.contains(query);
+                                      (showPhoneCode && country.phoneCode.contains(query));
                                 }).toList();
                               });
                             },
                             decoration: InputDecoration(
                               hintText: 'Search',
-                              hintStyle: GoogleFonts.poppins(fontSize: 12),
                               prefixIcon: const Icon(Icons.search, size: 16),
                               isDense: true,
                               filled: true,
                               fillColor: Colors.grey.shade50,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
-                              ),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                                 borderSide: BorderSide(color: Colors.grey.shade300),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.grey.shade300),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: vibrantOrange, width: 1.2),
                               ),
                             ),
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Expanded(
+                        Flexible(
                           child: ListView.separated(
+                            shrinkWrap: true,
                             padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                            itemCount: filteredCountries.length,
+                            itemCount: filtered.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 3),
-                            itemBuilder: (context, index) {
-                              final country = filteredCountries[index];
-                              final isSelected = country.countryCode == _selectedPhoneCountry.countryCode;
-
+                            itemBuilder: (ctx, index) {
+                              final country = filtered[index];
+                              final isSelected = country.countryCode == current.countryCode;
                               return InkWell(
                                 borderRadius: BorderRadius.circular(10),
                                 onTap: () {
-                                  setState(() {
-                                    _selectedPhoneCountry = country;
-                                    _updateFullPhoneNumber();
-                                  });
-                                  Navigator.pop(context);
+                                  selected = country;
+                                  Navigator.pop(ctx);
                                 },
                                 child: Container(
-                                  height: 34,
+                                  height: 38,
                                   padding: const EdgeInsets.symmetric(horizontal: 10),
                                   decoration: BoxDecoration(
                                     color: isSelected ? vibrantOrange.withOpacity(0.08) : Colors.white,
                                     borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: isSelected ? vibrantOrange.withOpacity(0.28) : Colors.grey.shade200,
-                                    ),
                                   ),
                                   child: Row(
                                     children: [
-                                      Text(
-                                        country.flagEmoji,
-                                        style: const TextStyle(fontSize: 16),
-                                      ),
+                                      CountryFlagImage(countryCode: country.countryCode, width: 26, height: 18),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
-                                          '+${country.phoneCode}',
+                                          showPhoneCode ? '+${country.phoneCode}' : country.name,
                                           overflow: TextOverflow.ellipsis,
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: deepPurple,
-                                          ),
+                                          style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: deepPurple),
                                         ),
                                       ),
-                                      if (isSelected)
-                                        Icon(
-                                          Icons.check_circle_rounded,
-                                          color: vibrantOrange,
-                                          size: 14,
-                                        ),
                                     ],
                                   ),
                                 ),
@@ -270,167 +295,42 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
         );
       },
     );
+    return selected;
   }
 
-  Future<void> _showCountryPickerForName() async {
-    final allCountries = CountryService().getAll();
+  Widget _buildTextField({
+    required TextEditingController controller,
+    required String label,
+    required IconData icon,
+    TextInputType keyboardType = TextInputType.text,
+    String? hint,
+    String? Function(String?)? validator,
+  }) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w500, color: Colors.black87),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        hintText: hint,
+        prefixIcon: Icon(icon, color: vibrantOrange),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: BorderSide(color: vibrantOrange, width: 2),
+        ),
+      ),
+      validator: validator,
+    );
+  }
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        final searchController = TextEditingController();
-        List<Country> filteredCountries = List<Country>.from(allCountries);
-
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 12,
-                left: 16,
-                right: 16,
-                top: 16,
-              ),
-              child: Center(
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    width: 200,
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.14),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        const SizedBox(height: 10),
-                        Container(
-                          width: 32,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade300,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: TextField(
-                            controller: searchController,
-                            autofocus: true,
-                            style: GoogleFonts.poppins(fontSize: 12),
-                            onChanged: (value) {
-                              final query = value.trim().toLowerCase();
-                              setModalState(() {
-                                filteredCountries = allCountries.where((country) {
-                                  return country.name.toLowerCase().contains(query);
-                                }).toList();
-                              });
-                            },
-                            decoration: InputDecoration(
-                              hintText: 'Search country',
-                              hintStyle: GoogleFonts.poppins(fontSize: 12),
-                              prefixIcon: const Icon(Icons.search, size: 16),
-                              isDense: true,
-                              filled: true,
-                              fillColor: Colors.grey.shade50,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.grey.shade300),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.grey.shade300),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: vibrantOrange, width: 1.2),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                            itemCount: filteredCountries.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 3),
-                            itemBuilder: (context, index) {
-                              final country = filteredCountries[index];
-                              final isSelected = country.name == _countryController.text;
-
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () {
-                                  setState(() {
-                                    _countryController.text = country.name;
-                                  });
-                                  Navigator.pop(context);
-                                },
-                                child: Container(
-                                  height: 34,
-                                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? vibrantOrange.withOpacity(0.08) : Colors.white,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: isSelected ? vibrantOrange.withOpacity(0.28) : Colors.grey.shade200,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Text(
-                                        country.flagEmoji,
-                                        style: const TextStyle(fontSize: 16),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          country.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: deepPurple,
-                                          ),
-                                        ),
-                                      ),
-                                      if (isSelected)
-                                        Icon(
-                                          Icons.check_circle_rounded,
-                                          color: vibrantOrange,
-                                          size: 14,
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
+  Widget _buildSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 10),
+      child: Text(title, style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w600, color: deepPurple)),
     );
   }
 
@@ -438,156 +338,266 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
     return TextFormField(
       controller: _phoneNumberController,
       keyboardType: const TextInputType.numberWithOptions(decimal: false),
-      style: GoogleFonts.poppins(
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        color: Colors.black87,
-      ),
       decoration: InputDecoration(
-        labelText: 'Phone Number (optional)',
+        labelText: 'Phone Number',
         labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-        hintText: 'Phone number',
-        hintStyle: GoogleFonts.poppins(
-          color: Colors.grey.shade400,
-          fontSize: 13,
-        ),
         filled: true,
         fillColor: Colors.white,
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 0,
-          minHeight: 0,
-        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
         prefixIcon: Padding(
-          padding: const EdgeInsets.only(left: 6, right: 8),
+          padding: const EdgeInsets.only(left: 6, right: 4),
           child: GestureDetector(
-            onTap: _showCountryPickerForPhone,
+            onTap: () async {
+              final picked = await _showCountryPickerSheet(current: _selectedPhoneCountry, showPhoneCode: true);
+              if (picked != null) {
+                setState(() {
+                  _selectedPhoneCountry = picked;
+                  _updateFullPhoneNumber();
+                });
+              }
+            },
             child: Container(
-              margin: const EdgeInsets.symmetric(vertical: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.grey.shade50,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade200),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _selectedPhoneCountry.flagEmoji,
-                    style: const TextStyle(fontSize: 18),
-                  ),
+                  CountryFlagImage(countryCode: _selectedPhoneCountry.countryCode, width: 26, height: 18),
                   const SizedBox(width: 6),
-                  Text(
-                    '+${_selectedPhoneCountry.phoneCode}',
-                    style: GoogleFonts.poppins(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: deepPurple,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: Colors.black54,
-                  ),
+                  Text('+${_selectedPhoneCountry.phoneCode}', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600, color: deepPurple)),
                 ],
               ),
             ),
           ),
         ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide.none,
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
           borderSide: BorderSide(color: vibrantOrange, width: 2),
         ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide(color: errorRed, width: 1.2),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide(color: errorRed, width: 1.6),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       ),
       validator: (value) {
         final text = value?.trim() ?? '';
-        if (text.isEmpty) return null; // optional
-        if (!RegExp(r'^[0-9]+$').hasMatch(text)) {
-          return 'Only digits allowed';
-        }
-        if (text.length < 7) {
-          return 'Enter a valid phone number';
-        }
+        if (text.isEmpty) return null;
+        if (!RegExp(r'^[0-9]+$').hasMatch(text)) return 'Only digits allowed';
+        if (text.length < 7) return 'Enter a valid phone number';
         return null;
       },
       onChanged: (_) => _updateFullPhoneNumber(),
     );
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 8),
-      child: Text(
-        title,
-        style: GoogleFonts.poppins(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: deepPurple,
+  Widget _buildCountrySelector() {
+    return GestureDetector(
+      onTap: () async {
+        final picked = await _showCountryPickerSheet(current: _selectedLocationCountry, showPhoneCode: false);
+        if (picked != null) {
+          setState(() {
+            _selectedLocationCountry = picked;
+          });
+          await _loadCitiesForCountry();
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15)),
+        child: Row(
+          children: [
+            const Icon(Icons.public, color: vibrantOrange),
+            const SizedBox(width: 12),
+            CountryFlagImage(countryCode: _selectedLocationCountry.countryCode, width: 26, height: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(_selectedLocationCountry.name, style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w500)),
+            ),
+            const Icon(Icons.keyboard_arrow_down_rounded),
+          ],
         ),
       ),
     );
   }
 
+  Widget _buildDropdown({
+    required String label,
+    required IconData icon,
+    required String? value,
+    required List<String> items,
+    required ValueChanged<String?>? onChanged,
+    String? Function(String?)? validator,
+  }) {
+    return DropdownButtonFormField<String>(
+      initialValue: value,
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        prefixIcon: Icon(icon, color: vibrantOrange),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: BorderSide(color: vibrantOrange, width: 2),
+        ),
+      ),
+      items: items.map((item) => DropdownMenuItem(value: item, child: Text(item))).toList(),
+      onChanged: onChanged,
+      validator: validator,
+    );
+  }
+
+  Widget _buildCityInput() {
+    if (_isLoadingCities) {
+      return Container(
+        height: 56,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: const SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2.5),
+        ),
+      );
+    }
+
+    return DropdownButtonFormField<String>(
+      key: ValueKey('${_selectedLocationCountry.countryCode}-${_countryCities.length}'),
+      value: _countryCities.contains(_selectedCity) ? _selectedCity : null,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'City',
+        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        prefixIcon: const Icon(Icons.location_city_outlined, color: vibrantOrange),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: vibrantOrange, width: 2),
+        ),
+      ),
+      hint: Text(
+        _countryCities.isEmpty ? 'No cities found' : 'Select city',
+        style: GoogleFonts.poppins(
+          fontSize: 14,
+          color: Colors.grey.shade500,
+        ),
+      ),
+      items: _countryCities
+          .map(
+            (city) => DropdownMenuItem<String>(
+              value: city,
+              child: Text(
+                city,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(fontSize: 14),
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: _countryCities.isEmpty
+          ? null
+          : (value) => setState(() => _selectedCity = value),
+      validator: (value) =>
+          value == null || value.trim().isEmpty ? 'City is required' : null,
+    );
+  }
+
+  String _generateBranchId() => 'BR${DateTime.now().millisecondsSinceEpoch}';
+
+  String _generateBranchCode(String branchName) {
+    final namePart = branchName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .take(3)
+        .map((word) => word.replaceAll(RegExp(r'[^A-Za-z0-9]'), ''))
+        .where((word) => word.isNotEmpty)
+        .map((word) => word.substring(0, word.length > 3 ? 3 : word.length))
+        .join()
+        .toUpperCase();
+    final cityPart = (_selectedCity ?? 'MAIN')
+        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
+        .toUpperCase();
+    return '${namePart.isEmpty ? 'BRN' : namePart}-${cityPart.substring(0, cityPart.length > 3 ? 3 : cityPart.length)}';
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-
     _updateFullPhoneNumber();
-
     setState(() => _isLoading = true);
 
-    final result = await AuthService().createBranch(
-      branchId: _branchIdController.text.trim(),
-      businessReference: widget.businessReference, // from previous screen
-      branchName: _branchNameController.text.trim(),
-      branchCode: _branchCodeController.text.trim(),
-      ownerEmail: _ownerEmailController.text.trim(),
-      address: _addressController.text.trim().isEmpty ? null : _addressController.text.trim(),
-      city: _cityController.text.trim().isEmpty ? null : _cityController.text.trim(),
-      suburb: _suburbController.text.trim().isEmpty ? null : _suburbController.text.trim(),
-      province: _provinceController.text.trim().isEmpty ? null : _provinceController.text.trim(),
-      country: _countryController.text.trim().isEmpty ? null : _countryController.text.trim(),
-      phoneNumber: _fullPhoneNumber,
-      emailAddress: _emailAddressController.text.trim().isEmpty ? null : _emailAddressController.text.trim(),
-      branchType: _selectedBranchType!,
-      numberOfEmployees: int.parse(_numberOfEmployeesController.text.trim()),
+    final branchName = _branchNameController.text.trim();
+    final existingData = widget.initialData ?? <String, dynamic>{};
+    final branchId = _pickString(existingData, ['branch_id']) ?? _generateBranchId();
+    final branchCode = _pickString(existingData, ['branch_code']) ?? _generateBranchCode(branchName);
+    final city = _selectedCity;
+
+    final result = await AuthService().saveBranches(
+      branches: [
+        {
+          'name': branchName,
+          if (_fullPhoneNumber != null) 'phone': _fullPhoneNumber,
+          if (_emailAddressController.text.trim().isNotEmpty) 'email': _emailAddressController.text.trim(),
+          if (_addressController.text.trim().isNotEmpty) 'address': _addressController.text.trim(),
+          if (city != null && city.isNotEmpty) 'city': city,
+          'country': _selectedLocationCountry.name,
+        },
+      ],
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (!mounted) return;
+    if (result['success'] == true) {
+      final branchForSave = <String, dynamic>{
+        'branch_id': branchId,
+        'branch_name': branchName,
+        'name': branchName,
+        'branch_code': branchCode,
+        'owner_email': widget.email,
+        'branch_type': _selectedBranchType,
+        'number_of_employees': int.parse(_numberOfEmployeesController.text.trim()),
+        if (_addressController.text.trim().isNotEmpty) 'address': _addressController.text.trim(),
+        if (city != null && city.isNotEmpty) 'city': city,
+        if (_suburbController.text.trim().isNotEmpty) 'suburb': _suburbController.text.trim(),
+        'country': _selectedLocationCountry.name,
+        if (_fullPhoneNumber != null) 'phone_number': _fullPhoneNumber,
+        if (_emailAddressController.text.trim().isNotEmpty) 'email_address': _emailAddressController.text.trim(),
+      };
 
-    if (result['success']) {
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Success!',
-        message: 'Branch details saved. Proceed to review.',
-        icon: Icons.check_circle,
-        iconColor: successGreen,
-        onPositivePressed: () {
-          Navigator.of(context).pop();
-          // TODO: Navigate to Review screen (step 6)
-        },
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ReviewScreen(
+            email: widget.email,
+            businessDataForSave: widget.businessDataForSave,
+            branchesDataForSave: [branchForSave],
+            maxEnabledStep: 6,
+          ),
+        ),
       );
     } else {
+      String errorMessage = result['message']?.toString() ?? '';
+      if (result['errors'] is Map<String, dynamic>) {
+        final errors = result['errors'] as Map<String, dynamic>;
+        if (errors.isNotEmpty) {
+          final first = errors.values.first;
+          if (first is List && first.isNotEmpty) errorMessage = first.first.toString();
+        }
+      }
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'Failed to save',
-        message: result['message'] ?? 'Please check your details.',
+        message: errorMessage,
         icon: Icons.error_outline,
         iconColor: errorRed,
       );
@@ -603,7 +613,6 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
       backgroundColor: Colors.white,
       body: Stack(
         children: [
-          // Background gradient
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -618,29 +627,10 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
               ),
             ),
           ),
-
-          // Back button
-          Positioned(
-            top: 16,
-            left: 16,
-            child: IconButton(
-              icon: Icon(Icons.arrow_back, color: deepPurple, size: 28),
-              onPressed: () => Navigator.pop(context),
-            ),
-          ),
-
-          // Step indicator (step 5)
-          const Positioned(
-            top: 16,
-            left: 0,
-            right: 0,
-            child: StepIndicator(currentStep: 5),
-          ),
-
           Center(
             child: SingleChildScrollView(
               padding: EdgeInsets.only(
-                top: 80,
+                top: MediaQuery.of(context).padding.top + 80,
                 bottom: 80,
                 left: isDesktop ? 32 : 16,
                 right: isDesktop ? 32 : 16,
@@ -654,435 +644,128 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                     child: Container(
                       padding: EdgeInsets.all(isDesktop ? 40 : 24),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.8),
+                        color: Colors.white.withOpacity(0.85),
                         borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 20,
-                            offset: const Offset(0, 5),
-                          ),
-                        ],
+                        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, 5))],
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Icon
-                          Center(
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [vibrantOrange, deepPurple],
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Center(
+                              child: Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(colors: [vibrantOrange, deepPurple]),
+                                  shape: BoxShape.circle,
                                 ),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.account_tree_outlined,
-                                color: Colors.white,
-                                size: 40,
+                                child: const Icon(Icons.account_tree_outlined, color: Colors.white, size: 40),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 20),
-                          Center(
-                            child: Text(
-                              'Branch Details',
-                              style: GoogleFonts.pacifico(
-                                fontSize: 28,
-                                color: deepPurple,
+                            const SizedBox(height: 20),
+                            Center(child: Text('Branch Details', style: GoogleFonts.pacifico(fontSize: 28, color: deepPurple))),
+                            const SizedBox(height: 8),
+                            Center(child: Text('Add your first branch', style: GoogleFonts.poppins(fontSize: 15, color: Colors.grey[600]))),
+                            const SizedBox(height: 30),
+                            _buildSectionHeader('Branch Information'),
+                            _buildTextField(
+                              controller: _branchNameController,
+                              label: 'Branch Name *',
+                              icon: Icons.store_outlined,
+                              hint: 'e.g. Harare CBD Branch',
+                              validator: (value) => value == null || value.trim().isEmpty ? 'Branch name is required' : null,
+                            ),
+                            const SizedBox(height: 16),
+                            _buildDropdown(
+                              label: 'Branch Type *',
+                              icon: Icons.category_outlined,
+                              value: _selectedBranchType,
+                              items: _branchTypes,
+                              onChanged: (value) => setState(() => _selectedBranchType = value),
+                              validator: (value) => value == null ? 'Branch type is required' : null,
+                            ),
+                            const SizedBox(height: 16),
+                            _buildTextField(
+                              controller: _numberOfEmployeesController,
+                              label: 'Number of Employees *',
+                              icon: Icons.people_outline,
+                              keyboardType: TextInputType.number,
+                              hint: 'e.g. 18',
+                              validator: (value) {
+                                if (value == null || value.trim().isEmpty) return 'Number of employees is required';
+                                if (int.tryParse(value.trim()) == null) return 'Enter a valid number';
+                                return null;
+                              },
+                            ),
+                            _buildSectionHeader('Location Details'),
+                            Text('Country', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w500, color: deepPurple.withOpacity(0.75))),
+                            const SizedBox(height: 8),
+                            _buildCountrySelector(),
+                            const SizedBox(height: 16),
+                            _buildCityInput(),
+                            const SizedBox(height: 16),
+                            _buildTextField(controller: _suburbController, label: 'Suburb', icon: Icons.holiday_village_outlined, hint: 'CBD'),
+                            const SizedBox(height: 16),
+                            _buildTextField(controller: _addressController, label: 'Address', icon: Icons.location_on_outlined, hint: '123 Samora Machel Avenue'),
+                            _buildSectionHeader('Contact Details'),
+                            _buildPhoneField(),
+                            const SizedBox(height: 16),
+                            _buildTextField(
+                              controller: _emailAddressController,
+                              label: 'Branch Email',
+                              icon: Icons.alternate_email,
+                              keyboardType: TextInputType.emailAddress,
+                              hint: 'harare.branch@example.com',
+                              validator: (value) {
+                                final text = value?.trim() ?? '';
+                                if (text.isEmpty) return null;
+                                return RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(text) ? null : 'Enter a valid email';
+                              },
+                            ),
+                            const SizedBox(height: 32),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 52,
+                              child: ElevatedButton(
+                                onPressed: _isLoading ? null : _submit,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: vibrantOrange,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                                ),
+                                child: _isLoading
+                                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                                    : Text('Continue', style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold)),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Center(
-                            child: Text(
-                              'Add your first branch',
-                              style: GoogleFonts.poppins(
-                                fontSize: 16,
-                                color: Colors.grey[600],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 30),
-                          Form(
-                            key: _formKey,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // SECTION: Branch Information
-                                _buildSectionHeader('Branch Information'),
-                                const SizedBox(height: 8),
-
-                                // Branch ID
-                                TextFormField(
-                                  controller: _branchIdController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Branch ID *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.badge, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Branch ID is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Branch Name
-                                TextFormField(
-                                  controller: _branchNameController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Branch Name *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.store, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Branch name is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Branch Code
-                                TextFormField(
-                                  controller: _branchCodeController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Branch Code *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.code, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Branch code is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Owner Email
-                                TextFormField(
-                                  controller: _ownerEmailController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Owner Email *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.email, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Owner email is required';
-                                    }
-                                    if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(value)) {
-                                      return 'Enter a valid email';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Branch Type dropdown
-                                DropdownButtonFormField<String>(
-                                  value: _selectedBranchType,
-                                  decoration: InputDecoration(
-                                    labelText: 'Branch Type *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.category, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  items: _branchTypes.map((type) {
-                                    return DropdownMenuItem(
-                                      value: type,
-                                      child: Text(type),
-                                    );
-                                  }).toList(),
-                                  onChanged: (value) {
-                                    setState(() {
-                                      _selectedBranchType = value;
-                                    });
-                                  },
-                                  validator: (value) {
-                                    if (value == null) {
-                                      return 'Branch type is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Number of Employees
-                                TextFormField(
-                                  controller: _numberOfEmployeesController,
-                                  keyboardType: TextInputType.number,
-                                  decoration: InputDecoration(
-                                    labelText: 'Number of Employees *',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.people, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Number of employees is required';
-                                    }
-                                    if (int.tryParse(value) == null) {
-                                      return 'Enter a valid number';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // SECTION: Location Details
-                                _buildSectionHeader('Location Details'),
-                                const SizedBox(height: 8),
-
-                                // Address (optional)
-                                TextFormField(
-                                  controller: _addressController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Address (optional)',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.location_on, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                // City (optional)
-                                TextFormField(
-                                  controller: _cityController,
-                                  decoration: InputDecoration(
-                                    labelText: 'City (optional)',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.location_city, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Suburb (optional)
-                                TextFormField(
-                                  controller: _suburbController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Suburb (optional)',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.location_on, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Province (optional)
-                                TextFormField(
-                                  controller: _provinceController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Province (optional)',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.map, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Country (optional) with picker
-                                GestureDetector(
-                                  onTap: _showCountryPickerForName,
-                                  child: AbsorbPointer(
-                                    child: TextFormField(
-                                      controller: _countryController,
-                                      decoration: InputDecoration(
-                                        labelText: 'Country (optional)',
-                                        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                        prefixIcon: Icon(Icons.public, color: vibrantOrange),
-                                        suffixIcon: Icon(Icons.arrow_drop_down, color: deepPurple),
-                                        filled: true,
-                                        fillColor: Colors.white,
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(15),
-                                          borderSide: BorderSide.none,
-                                        ),
-                                        focusedBorder: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(15),
-                                          borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                // SECTION: Contact Details
-                                _buildSectionHeader('Contact Details'),
-                                const SizedBox(height: 8),
-
-                                // Phone number with country code (optional)
-                                _buildPhoneField(),
-                                const SizedBox(height: 16),
-
-                                // Email Address (optional)
-                                TextFormField(
-                                  controller: _emailAddressController,
-                                  keyboardType: TextInputType.emailAddress,
-                                  decoration: InputDecoration(
-                                    labelText: 'Branch Email (optional)',
-                                    labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                    prefixIcon: Icon(Icons.alternate_email, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value != null && value.isNotEmpty) {
-                                      if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(value)) {
-                                        return 'Enter a valid email';
-                                      }
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 30),
-
-                                // Submit button
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 50,
-                                  child: ElevatedButton(
-                                    onPressed: _isLoading ? null : _submit,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: vibrantOrange,
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(25),
-                                      ),
-                                      elevation: 3,
-                                    ),
-                                    child: _isLoading
-                                        ? const CircularProgressIndicator(color: Colors.white)
-                                        : Text(
-                                            'Continue',
-                                            style: GoogleFonts.poppins(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
+          ),
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 8,
+            left: 0,
+            right: 0,
+            child: StepIndicator(
+              currentStep: 5,
+              email: widget.email,
+              allowNavigation: true,
+              maxEnabledStep: widget.maxEnabledStep,
+              businessDataOverride: widget.businessDataForSave,
+              branchesDataOverride: widget.initialData != null ? [widget.initialData!] : null,
+            ),
+          ),
+          ModernBackButton(
+            topOffset: 8,
+            floatBelowIndicatorOnMobile: false,
+            onPressed: () => Navigator.pop(context),
           ),
         ],
       ),

@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:pin_code_fields/pin_code_fields.dart';
 import '../../constants/colors.dart';
-import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
-import '../../screens/home_screen.dart';
 import '../../screens/onboarding/personal_details_screen.dart';
+import '../../screens/onboarding/onboarding_router.dart'; // for router, but fallback exists
 import '../../widgets/auth_footer.dart';
+import '../../widgets/modern_back_button.dart';
 import '../../widgets/step_indicator.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
@@ -49,10 +49,17 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
   }
 
   void _startTimer() {
-    _canResend = false;
-    _secondsRemaining = 60;
+    if (!mounted) return;
+    setState(() {
+      _canResend = false;
+      _secondsRemaining = 60;
+    });
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
       if (_secondsRemaining == 0) {
         setState(() => _canResend = true);
         timer.cancel();
@@ -80,33 +87,52 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
       otp: _otpController.text.trim(),
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (!mounted) return;
-
     if (result['success']) {
-      // Success – navigate to Personal Details (step 3)
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Success!',
-        message: 'Your email has been verified. Please complete your profile.',
-        icon: Icons.check_circle,
-        iconColor: successGreen,
-        onPositivePressed: () {
-          Navigator.of(context).pop();
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (context) => PersonalDetailsScreen(email: widget.email),
-            ),
-          );
-        },
-      );
+      // Try to use onboarding data if available (for resume flow)
+      if (result['data'] != null && result['data']['onboarding'] != null) {
+        final onboarding = result['data']['onboarding'];
+        final nextScreen = OnboardingRouter.getScreen(
+          currentStep: onboarding['current_step'],
+          email: widget.email,
+          businessReference: onboarding['business_data']?['business_reference'],
+          personalData: onboarding['personal_data'],
+          businessData: onboarding['business_data'],
+          branchesData: onboarding['branches_data'],
+        );
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => nextScreen),
+        );
+      } else {
+        // Fallback to original working navigation
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message: result['message']?.toString() ?? '',
+          icon: Icons.check_circle,
+          iconColor: successGreen,
+          onPositivePressed: () {
+            Navigator.of(context).pop();
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(
+                builder: (context) => PersonalDetailsScreen(
+                  email: widget.email,
+                  maxEnabledStep: 3,
+                ),
+              ),
+            );
+          },
+        );
+      }
     } else {
       SuccessDialog.showCenteredDialog(
         context: context,
-        title: 'Verification Failed',
-        message: result['message'] ?? 'Invalid OTP. Please try again.',
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
         icon: Icons.error_outline,
         iconColor: errorRed,
       );
@@ -118,24 +144,23 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
 
     final result = await AuthService().resendOtp(email: widget.email);
 
-    setState(() => _isResendLoading = false);
-
     if (!mounted) return;
+    setState(() => _isResendLoading = false);
 
     if (result['success']) {
       _startTimer();
       SuccessDialog.showCenteredDialog(
         context: context,
-        title: 'OTP Resent',
-        message: 'A new verification code has been sent to your email.',
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
         icon: Icons.mark_email_read,
         iconColor: successGreen,
       );
     } else {
       SuccessDialog.showCenteredDialog(
         context: context,
-        title: 'Failed to Resend',
-        message: result['message'] ?? 'Please try again later.',
+        title: 'Message',
+        message: result['message']?.toString() ?? '',
         icon: Icons.error_outline,
         iconColor: errorRed,
       );
@@ -144,6 +169,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final pinContainerWidth = screenWidth > 700
+        ? 320.0
+        : (screenWidth - 72).clamp(220.0, 320.0).toDouble();
+    final pinFieldWidth =
+        ((pinContainerWidth - 28) / 6).clamp(34.0, 44.0).toDouble();
+
     return Scaffold(
       backgroundColor: Colors.white,
       body: Stack(
@@ -164,11 +196,15 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
             ),
           ),
           // Step indicator (Step 2)
-          Positioned(
+          const Positioned(
             top: 16,
             left: 0,
             right: 0,
             child: StepIndicator(currentStep: 2),
+          ),
+          ModernBackButton(
+            topOffset: 8,
+            onPressed: () => Navigator.pop(context),
           ),
           SafeArea(
             child: Center(
@@ -246,42 +282,49 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
                             const SizedBox(height: 40),
 
                             // Pin code field
-                            Container(
-                              height: 70,
-                              alignment: Alignment.center,
-                              child: Form(
-                                key: _formKey,
-                                child: PinCodeTextField(
-                                  appContext: context,
-                                  length: 6,
-                                  controller: _otpController,
-                                  keyboardType: TextInputType.number,
-                                  animationType: AnimationType.fade,
-                                  pinTheme: PinTheme(
-                                    shape: PinCodeFieldShape.box,
-                                    borderRadius: BorderRadius.circular(12),
-                                    fieldHeight: 48,
-                                    fieldWidth: 42,
-                                    activeFillColor: Colors.white,
-                                    inactiveFillColor: Colors.grey[50],
-                                    selectedFillColor: vibrantOrange.withOpacity(0.1),
-                                    activeColor: vibrantOrange,
-                                    inactiveColor: deepPurple.withOpacity(0.3),
-                                    selectedColor: vibrantOrange,
+                            SizedBox(
+                              width: pinContainerWidth,
+                              child: Container(
+                                height: 70,
+                                alignment: Alignment.center,
+                                child: Form(
+                                  key: _formKey,
+                                  child: PinCodeTextField(
+                                    appContext: context,
+                                    length: 6,
+                                    controller: _otpController,
+                                    keyboardType: TextInputType.number,
+                                    animationType: AnimationType.fade,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    pinTheme: PinTheme(
+                                      shape: PinCodeFieldShape.box,
+                                      borderRadius: BorderRadius.circular(12),
+                                      fieldHeight: 48,
+                                      fieldWidth: pinFieldWidth,
+                                      activeFillColor: Colors.white,
+                                      inactiveFillColor: Colors.grey[50],
+                                      selectedFillColor:
+                                          vibrantOrange.withOpacity(0.1),
+                                      activeColor: vibrantOrange,
+                                      inactiveColor:
+                                          deepPurple.withOpacity(0.3),
+                                      selectedColor: vibrantOrange,
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      color: deepPurple,
+                                    ),
+                                    enableActiveFill: true,
+                                    validator: (value) {
+                                      if (value == null || value.length != 6) {
+                                        return 'Enter a valid 6-digit OTP';
+                                      }
+                                      return null;
+                                    },
+                                    onChanged: (value) {},
                                   ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: deepPurple,
-                                  ),
-                                  enableActiveFill: true,
-                                  validator: (value) {
-                                    if (value == null || value.length != 6) {
-                                      return 'Enter a valid 6-digit OTP';
-                                    }
-                                    return null;
-                                  },
-                                  onChanged: (value) {},
                                 ),
                               ),
                             ),
@@ -350,17 +393,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
                             ),
                             const SizedBox(height: 30),
 
-                            // Back to Register
-                            TextButton.icon(
-                              onPressed: () {
-                                Navigator.pop(context);
-                              },
-                              icon: Icon(Icons.arrow_back, color: Colors.grey[600]),
-                              label: Text(
-                                'Back to Register',
-                                style: TextStyle(color: Colors.grey[600]),
-                              ),
-                            ),
                           ],
                         ),
                       ),

@@ -76,6 +76,7 @@ flutter:
     - assets/images/slide1.jpg
     - assets/images/slide2.jpg
     - assets/images/slide3.jpg
+    - assets/flags/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
