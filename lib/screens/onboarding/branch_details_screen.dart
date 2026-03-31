@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../constants/colors.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
+import '../../services/location_service.dart';
 import '../../widgets/auth_footer.dart';
 import '../../widgets/country_flag_image.dart';
 import '../../widgets/modern_back_button.dart';
@@ -33,6 +34,7 @@ class BranchDetailsScreen extends StatefulWidget {
 
 class _BranchDetailsScreenState extends State<BranchDetailsScreen>
     with SingleTickerProviderStateMixin {
+  final _locationService = const LocationService();
   final _formKey = GlobalKey<FormState>();
   final _branchNameController = TextEditingController();
   final _numberOfEmployeesController = TextEditingController();
@@ -46,10 +48,12 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   late Country _selectedLocationCountry;
   late Country _selectedPhoneCountry;
   String? _selectedCity;
+  String? _cityLoadError;
   List<String> _countryCities = const [];
   String? _fullPhoneNumber;
   bool _isLoading = false;
   bool _isLoadingCities = false;
+  int _cityRequestId = 0;
 
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
@@ -155,31 +159,49 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   }
 
   Future<void> _loadCitiesForCountry({bool keepCurrentCity = false}) async {
+    final requestId = ++_cityRequestId;
     final currentCity = keepCurrentCity ? _selectedCity : null;
+
     setState(() {
       _isLoadingCities = true;
+      _cityLoadError = null;
       _countryCities = const [];
       _selectedCity = null;
     });
 
-    final cities = await AuthService().fetchCountryCities(
-      country: _selectedLocationCountry.name,
-    );
+    try {
+      final cities = await _locationService.fetchCitiesByCountry(
+        _selectedLocationCountry.name,
+      );
 
-    if (!mounted) return;
+      if (!mounted || requestId != _cityRequestId) return;
 
-    setState(() {
-      _countryCities = cities;
-      _isLoadingCities = false;
-      if (cities.isNotEmpty) {
+      setState(() {
+        _countryCities = cities;
+        _isLoadingCities = false;
         if (currentCity != null && cities.contains(currentCity)) {
           _selectedCity = currentCity;
         }
-      } else if (currentCity != null && currentCity.isNotEmpty) {
-        _countryCities = [currentCity];
-        _selectedCity = currentCity;
-      }
-    });
+      });
+    } on LocationServiceException catch (error) {
+      if (!mounted || requestId != _cityRequestId) return;
+
+      setState(() {
+        _isLoadingCities = false;
+        _countryCities = const [];
+        _selectedCity = null;
+        _cityLoadError = error.message;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _cityRequestId) return;
+
+      setState(() {
+        _isLoadingCities = false;
+        _countryCities = const [];
+        _selectedCity = null;
+        _cityLoadError = 'Unable to load cities right now. Please try again.';
+      });
+    }
   }
 
   Future<Country?> _showCountryPickerSheet({
@@ -264,7 +286,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                                   height: 38,
                                   padding: const EdgeInsets.symmetric(horizontal: 10),
                                   decoration: BoxDecoration(
-                                    color: isSelected ? vibrantOrange.withOpacity(0.08) : Colors.white,
+                                    color: isSelected ? vibrantOrange.withValues(alpha: 0.08) : Colors.white,
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: Row(
@@ -312,7 +334,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
       style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w500, color: Colors.black87),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
         hintText: hint,
         prefixIcon: Icon(icon, color: vibrantOrange),
         filled: true,
@@ -340,7 +362,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
       keyboardType: const TextInputType.numberWithOptions(decimal: false),
       decoration: InputDecoration(
         labelText: 'Phone Number',
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
         filled: true,
         fillColor: Colors.white,
         prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
@@ -392,32 +414,88 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   }
 
   Widget _buildCountrySelector() {
-    return GestureDetector(
-      onTap: () async {
-        final picked = await _showCountryPickerSheet(current: _selectedLocationCountry, showPhoneCode: false);
-        if (picked != null) {
-          setState(() {
-            _selectedLocationCountry = picked;
-          });
-          await _loadCitiesForCountry();
+    return FormField<String>(
+      initialValue: _selectedLocationCountry.name,
+      validator: (value) {
+        final countryName = value?.trim() ?? '';
+        if (countryName.isEmpty) {
+          return 'Country is required';
         }
+        return null;
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15)),
-        child: Row(
+      builder: (field) {
+        final borderColor = field.hasError ? errorRed : Colors.transparent;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.public, color: vibrantOrange),
-            const SizedBox(width: 12),
-            CountryFlagImage(countryCode: _selectedLocationCountry.countryCode, width: 26, height: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(_selectedLocationCountry.name, style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w500)),
+            GestureDetector(
+              onTap: () async {
+                final picked = await _showCountryPickerSheet(
+                  current: _selectedLocationCountry,
+                  showPhoneCode: false,
+                );
+                if (picked != null &&
+                    picked.countryCode != _selectedLocationCountry.countryCode) {
+                  setState(() {
+                    _selectedLocationCountry = picked;
+                    _selectedCity = null;
+                    _countryCities = const [];
+                    _cityLoadError = null;
+                  });
+                  field.didChange(picked.name);
+                  await _loadCitiesForCountry();
+                }
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.public, color: vibrantOrange),
+                    const SizedBox(width: 12),
+                    CountryFlagImage(
+                      countryCode: _selectedLocationCountry.countryCode,
+                      width: 26,
+                      height: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _selectedLocationCountry.name,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const Icon(Icons.keyboard_arrow_down_rounded),
+                  ],
+                ),
+              ),
             ),
-            const Icon(Icons.keyboard_arrow_down_rounded),
+            if (field.hasError) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  field.errorText!,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: errorRed,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -433,7 +511,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
       initialValue: value,
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
         prefixIcon: Icon(icon, color: vibrantOrange),
         filled: true,
         fillColor: Colors.white,
@@ -450,65 +528,114 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   }
 
   Widget _buildCityInput() {
-    if (_isLoadingCities) {
-      return Container(
-        height: 56,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: const SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2.5),
-        ),
-      );
-    }
-
-    return DropdownButtonFormField<String>(
-      key: ValueKey('${_selectedLocationCountry.countryCode}-${_countryCities.length}'),
-      value: _countryCities.contains(_selectedCity) ? _selectedCity : null,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: 'City',
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-        prefixIcon: const Icon(Icons.location_city_outlined, color: vibrantOrange),
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: vibrantOrange, width: 2),
-        ),
-      ),
-      hint: Text(
-        _countryCities.isEmpty ? 'No cities found' : 'Select city',
-        style: GoogleFonts.poppins(
-          fontSize: 14,
-          color: Colors.grey.shade500,
-        ),
-      ),
-      items: _countryCities
-          .map(
-            (city) => DropdownMenuItem<String>(
-              value: city,
-              child: Text(
-                city,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.poppins(fontSize: 14),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey(
+            '${_selectedLocationCountry.countryCode}-${_countryCities.length}-${_isLoadingCities ? 'loading' : 'idle'}',
+          ),
+          initialValue: _countryCities.contains(_selectedCity) ? _selectedCity : null,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: 'City',
+            labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
+            prefixIcon: const Icon(Icons.location_city_outlined, color: vibrantOrange),
+            suffixIcon: _isLoadingCities
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    ),
+                  )
+                : _cityLoadError != null
+                    ? IconButton(
+                        tooltip: 'Retry cities',
+                        onPressed: () => _loadCitiesForCountry(),
+                        icon: const Icon(Icons.refresh_rounded, color: deepPurple),
+                      )
+                    : null,
+            filled: true,
+            fillColor: _isLoadingCities ? Colors.grey.shade100 : Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: BorderSide.none,
             ),
-          )
-          .toList(),
-      onChanged: _countryCities.isEmpty
-          ? null
-          : (value) => setState(() => _selectedCity = value),
-      validator: (value) =>
-          value == null || value.trim().isEmpty ? 'City is required' : null,
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: const BorderSide(color: vibrantOrange, width: 2),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: BorderSide.none,
+            ),
+            disabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: BorderSide.none,
+            ),
+          ),
+          hint: Text(
+            _isLoadingCities
+                ? 'Loading cities...'
+                : _cityLoadError != null
+                    ? 'No cities available'
+                    : _countryCities.isEmpty
+                        ? 'Select a country to load cities'
+                        : 'Select city',
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              color: Colors.grey.shade500,
+            ),
+          ),
+          items: _countryCities
+              .map(
+                (city) => DropdownMenuItem<String>(
+                  value: city,
+                  child: Text(
+                    city,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.poppins(fontSize: 14),
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: _isLoadingCities || _countryCities.isEmpty
+              ? null
+              : (value) => setState(() => _selectedCity = value),
+          validator: (value) {
+            if (_selectedLocationCountry.name.trim().isEmpty) {
+              return 'Country is required';
+            }
+
+            if (_isLoadingCities) {
+              return 'Please wait for cities to finish loading';
+            }
+
+            if (_cityLoadError != null || _countryCities.isEmpty) {
+              return 'City is unavailable for the selected country';
+            }
+
+            if (value == null || value.trim().isEmpty) {
+              return 'City is required';
+            }
+
+            return null;
+          },
+        ),
+        if (_cityLoadError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _cityLoadError!,
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              color: errorRed,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -619,10 +746,10 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  vibrantOrange.withOpacity(0.05),
-                  deepPurple.withOpacity(0.08),
-                  darkPurple.withOpacity(0.1),
-                  veryDarkPurple.withOpacity(0.05),
+                  vibrantOrange.withValues(alpha: 0.05),
+                  deepPurple.withValues(alpha: 0.08),
+                  darkPurple.withValues(alpha: 0.1),
+                  veryDarkPurple.withValues(alpha: 0.05),
                 ],
               ),
             ),
@@ -644,7 +771,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                     child: Container(
                       padding: EdgeInsets.all(isDesktop ? 40 : 24),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.85),
+                        color: Colors.white.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(30),
                         boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, 5))],
                       ),
@@ -700,7 +827,7 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
                               },
                             ),
                             _buildSectionHeader('Location Details'),
-                            Text('Country', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w500, color: deepPurple.withOpacity(0.75))),
+                            Text('Country', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w500, color: deepPurple.withValues(alpha: 0.75))),
                             const SizedBox(height: 8),
                             _buildCountrySelector(),
                             const SizedBox(height: 16),

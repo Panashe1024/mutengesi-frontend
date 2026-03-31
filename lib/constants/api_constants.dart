@@ -1,5 +1,5 @@
 class ApiConstants {
-  static const String baseUrl = 'http://localhost/mutengesi/public/api'; // Change to your actual URL
+  static const String baseUrl = 'http://localhost/mutengesi-service/public/api'; // Change to your actual URL
 
   // Auth endpoints
   static const String register = '$baseUrl/auth/register';
@@ -17,6 +17,6 @@ class ApiConstants {
   static const String onboardingBranches = '$baseUrl/onboarding/branches';
   static const String onboardingConfirm = '$baseUrl/onboarding/confirm';
 
-  static const String countryCities =
-      'https://countriesnow.space/api/v0.1/countries/cities';
+  static const String countryCities = 'https://countriesnow.space/api/v0.1/countries/cities';
+  static const String countryCitiesQuery = 'https://countriesnow.space/api/v0.1/countries/cities/q';
 }
