@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../constants/colors.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../../widgets/auth_footer.dart';
 import '../../widgets/country_flag_image.dart';
 import '../../widgets/modern_back_button.dart';
@@ -564,6 +565,9 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
           'website': _websiteController.text.trim(),
         if (businessReference != null) 'business_reference': businessReference,
       };
+
+      await AuthStorage.saveBusinessDraft(widget.email, businessForSave);
+      if (!mounted) return;
 
       Navigator.pushReplacement(
         context,

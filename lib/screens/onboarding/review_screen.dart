@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
 import '../../widgets/auth_footer.dart';
 import '../../widgets/modern_back_button.dart';
@@ -74,7 +75,11 @@ class _ReviewScreenState extends State<ReviewScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
-      final data = result['data'] ?? {};
+      final data = await AuthStorage.mergeOnboardingDrafts(
+        email: widget.email,
+        onboardingData: result['data'] as Map<String, dynamic>?,
+      );
+      if (!mounted) return;
       setState(() {
         _personalData =
             widget.personalDataForSave ??
@@ -114,6 +119,8 @@ class _ReviewScreenState extends State<ReviewScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
+      await AuthStorage.clearOnboardingDrafts(widget.email);
+      if (!mounted) return;
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'All done!',

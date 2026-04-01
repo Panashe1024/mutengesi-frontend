@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../constants/colors.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../../services/location_service.dart';
 import '../../widgets/auth_footer.dart';
 import '../../widgets/country_flag_image.dart';
@@ -700,6 +701,9 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
         if (_fullPhoneNumber != null) 'phone_number': _fullPhoneNumber,
         if (_emailAddressController.text.trim().isNotEmpty) 'email_address': _emailAddressController.text.trim(),
       };
+
+      await AuthStorage.saveBranchesDraft(widget.email, [branchForSave]);
+      if (!mounted) return;
 
       Navigator.pushReplacement(
         context,

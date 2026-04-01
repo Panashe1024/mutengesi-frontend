@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../constants/colors.dart';
 import '../screens/onboarding/onboarding_router.dart';
 import '../services/auth_service.dart';
+import '../services/auth_storage.dart';
 
 class StepIndicator extends StatefulWidget {
   final int currentStep;
@@ -242,7 +243,11 @@ class _StepIndicatorState extends State<StepIndicator>
       return;
     }
 
-    final data = result['data'] as Map<String, dynamic>? ?? {};
+    final data = await AuthStorage.mergeOnboardingDrafts(
+      email: widget.email!,
+      onboardingData: result['data'] as Map<String, dynamic>?,
+    );
+    if (!context.mounted) return;
     final resolvedPersonalData = widget.personalDataOverride ??
         data['personal_data'] as Map<String, dynamic>?;
     final resolvedBusinessData = _mergeMaps(

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:pin_code_fields/pin_code_fields.dart';
 import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
 import '../../screens/onboarding/personal_details_screen.dart';
 import '../../screens/onboarding/onboarding_router.dart'; // for router, but fallback exists
@@ -93,11 +94,16 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> with Sing
     if (result['success']) {
       // Try to use onboarding data if available (for resume flow)
       if (result['data'] != null && result['data']['onboarding'] != null) {
-        final onboarding = result['data']['onboarding'];
+        final onboarding = await AuthStorage.mergeOnboardingDrafts(
+          email: widget.email,
+          onboardingData: result['data']['onboarding'] as Map<String, dynamic>?,
+        );
+        if (!mounted) return;
         final nextScreen = OnboardingRouter.getScreen(
           currentStep: onboarding['current_step'],
           email: widget.email,
-          businessReference: onboarding['business_data']?['business_reference'],
+          businessReference:
+              (onboarding['business_data'] as Map<String, dynamic>?)?['business_reference'],
           personalData: onboarding['personal_data'],
           businessData: onboarding['business_data'],
           branchesData: onboarding['branches_data'],

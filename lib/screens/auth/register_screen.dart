@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
 import '../onboarding/onboarding_router.dart';
 import 'otp_verification_screen.dart';
@@ -223,15 +224,22 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
   void _navigateFromOnboardingData({
     required String email,
     required dynamic onboarding,
-  }) {
+  }) async {
     if (onboarding is Map<String, dynamic>) {
-      final nextScreen = OnboardingRouter.getScreen(
-        currentStep: onboarding['current_step'] ?? 1,
+      final mergedOnboarding = await AuthStorage.mergeOnboardingDrafts(
         email: email,
-        businessReference: onboarding['business_data']?['business_reference'],
-        personalData: onboarding['personal_data'],
-        businessData: onboarding['business_data'],
-        branchesData: onboarding['branches_data'],
+        onboardingData: onboarding,
+      );
+      if (!mounted) return;
+
+      final nextScreen = OnboardingRouter.getScreen(
+        currentStep: mergedOnboarding['current_step'] ?? 1,
+        email: email,
+        businessReference:
+            (mergedOnboarding['business_data'] as Map<String, dynamic>?)?['business_reference'],
+        personalData: mergedOnboarding['personal_data'],
+        businessData: mergedOnboarding['business_data'],
+        branchesData: mergedOnboarding['branches_data'],
       );
       Navigator.pushReplacement(
         context,
@@ -249,17 +257,24 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
   void _navigateFromOnboardingStatus({
     required String email,
     required dynamic statusData,
-  }) {
+  }) async {
     final data = statusData is Map<String, dynamic>
         ? statusData
         : <String, dynamic>{};
-    final nextScreen = OnboardingRouter.getScreen(
-      currentStep: data['current_step'] ?? 0,
+    final mergedData = await AuthStorage.mergeOnboardingDrafts(
       email: email,
-      businessReference: data['business_data']?['business_reference'],
-      personalData: data['personal_data'],
-      businessData: data['business_data'],
-      branchesData: data['branches_data'],
+      onboardingData: data,
+    );
+    if (!mounted) return;
+
+    final nextScreen = OnboardingRouter.getScreen(
+      currentStep: mergedData['current_step'] ?? 0,
+      email: email,
+      businessReference:
+          (mergedData['business_data'] as Map<String, dynamic>?)?['business_reference'],
+      personalData: mergedData['personal_data'],
+      businessData: mergedData['business_data'],
+      branchesData: mergedData['branches_data'],
     );
     Navigator.pushReplacement(
       context,
