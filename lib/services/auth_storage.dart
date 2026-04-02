@@ -80,47 +80,9 @@ class AuthStorage {
     required String email,
     Map<String, dynamic>? onboardingData,
   }) async {
-    final businessDraft = await getBusinessDraft(email);
-    final branchesDraft = await getBranchesDraft(email);
-    final base = onboardingData == null
+    return onboardingData == null
         ? <String, dynamic>{}
         : Map<String, dynamic>.from(onboardingData);
-
-    base['business_data'] = {
-      ...?(base['business_data'] as Map<String, dynamic>?),
-      ...?businessDraft,
-    };
-
-    if (branchesDraft != null && branchesDraft.isNotEmpty) {
-      final existingBranches = (base['branches_data'] as List?)
-              ?.whereType<Map>()
-              .map((item) => Map<String, dynamic>.from(item))
-              .toList() ??
-          <Map<String, dynamic>>[];
-
-      if (existingBranches.isEmpty) {
-        base['branches_data'] = branchesDraft;
-      } else {
-        final merged = <Map<String, dynamic>>[];
-        final maxLength = existingBranches.length > branchesDraft.length
-            ? existingBranches.length
-            : branchesDraft.length;
-
-        for (var i = 0; i < maxLength; i++) {
-          final existing = i < existingBranches.length
-              ? existingBranches[i]
-              : <String, dynamic>{};
-          final draft = i < branchesDraft.length
-              ? branchesDraft[i]
-              : <String, dynamic>{};
-          merged.add({...existing, ...draft});
-        }
-
-        base['branches_data'] = merged;
-      }
-    }
-
-    return base;
   }
 
   static Future<void> clearOnboardingDrafts(String email) async {

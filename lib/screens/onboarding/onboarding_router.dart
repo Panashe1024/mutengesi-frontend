@@ -53,12 +53,6 @@ class OnboardingRouter {
       case 3:
         return ReviewScreen(
           email: email,
-          personalDataForSave: personalData,
-          businessDataForSave: businessData,
-          branchesDataForSave: branchesData
-              ?.whereType<Map>()
-              .map((branch) => Map<String, dynamic>.from(branch))
-              .toList(),
           maxEnabledStep: resolvedMaxEnabledStep,
         );
       case 4:

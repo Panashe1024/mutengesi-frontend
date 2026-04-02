@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:country_picker/country_picker.dart';
 
@@ -7,9 +8,12 @@ import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
 import '../../constants/dialog.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/app_texture_overlay.dart';
 import '../../widgets/country_flag_image.dart';
-import '../../widgets/modern_back_button.dart';
+import '../../widgets/onboarding_card_back_button.dart';
+import '../../widgets/onboarding_header_line.dart';
 import '../../widgets/step_indicator.dart';
+import '../../utils/local_phone_input_formatter.dart';
 import 'business_details_screen.dart';
 
 class PersonalDetailsScreen extends StatefulWidget {
@@ -35,10 +39,18 @@ class PersonalDetailsScreen extends StatefulWidget {
 class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
     with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
+  final _firstNameKey = GlobalKey();
+  final _lastNameKey = GlobalKey();
+  final _phone1Key = GlobalKey();
+  final _phone2Key = GlobalKey();
   final _firstNameController = TextEditingController();
   final _lastNameController = TextEditingController();
   final _phoneNumberController = TextEditingController();
   final _phone2Controller = TextEditingController();
+  final _firstNameFocusNode = FocusNode();
+  final _lastNameFocusNode = FocusNode();
+  final _phone1FocusNode = FocusNode();
+  final _phone2FocusNode = FocusNode();
 
   late Country _selectedCountry;
   late Country _selectedCountry2;
@@ -73,6 +85,19 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
       }
     }
 
+    _firstNameController.addListener(() {
+      _normalizeController(
+        _firstNameController,
+        (value) => value.replaceAll(RegExp(r'\s+'), ''),
+      );
+    });
+    _lastNameController.addListener(() {
+      _normalizeController(
+        _lastNameController,
+        (value) => value.replaceAll(RegExp(r'\s+'), ''),
+      );
+    });
+
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
@@ -82,21 +107,91 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
       CurvedAnimation(parent: _animationController, curve: Curves.easeIn),
     );
 
-    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
+    _slideAnimation =
+        Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
+          CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
+        );
 
     _animationController.forward();
   }
 
   @override
   void dispose() {
+    _firstNameFocusNode.dispose();
+    _lastNameFocusNode.dispose();
+    _phone1FocusNode.dispose();
+    _phone2FocusNode.dispose();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _phoneNumberController.dispose();
     _phone2Controller.dispose();
     _animationController.dispose();
     super.dispose();
+  }
+
+  Future<void> _scrollToField(
+    GlobalKey key, {
+    FocusNode? focusNode,
+  }) async {
+    focusNode?.requestFocus();
+    await Future.delayed(const Duration(milliseconds: 50));
+    final context = key.currentContext;
+    if (context != null) {
+      await Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        alignment: 0.2,
+      );
+    }
+  }
+
+  Future<void> _focusFirstInvalidField() async {
+    final firstName = _firstNameController.text.trim();
+    if (firstName.isEmpty || firstName.contains(' ')) {
+      await _scrollToField(_firstNameKey, focusNode: _firstNameFocusNode);
+      return;
+    }
+
+    final lastName = _lastNameController.text.trim();
+    if (lastName.isEmpty || lastName.contains(' ')) {
+      await _scrollToField(_lastNameKey, focusNode: _lastNameFocusNode);
+      return;
+    }
+
+    final phone1 = _phoneNumberController.text.trim();
+    if (phone1.isEmpty ||
+        !RegExp(r'^[0-9]+$').hasMatch(phone1) ||
+        phone1.startsWith('0') ||
+        phone1.length < 7 ||
+        phone1.length > 12) {
+      await _scrollToField(_phone1Key, focusNode: _phone1FocusNode);
+      return;
+    }
+
+    final phone2 = _phone2Controller.text.trim();
+    if (phone2.isNotEmpty &&
+        (!RegExp(r'^[0-9]+$').hasMatch(phone2) ||
+            phone2.startsWith('0') ||
+            phone2.length < 7 ||
+            phone2.length > 12)) {
+      await _scrollToField(_phone2Key, focusNode: _phone2FocusNode);
+    }
+  }
+
+  void _normalizeController(
+    TextEditingController controller,
+    String Function(String value) transform,
+  ) {
+    final updated = transform(controller.text);
+    if (updated == controller.text) {
+      return;
+    }
+    controller.value = controller.value.copyWith(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+      composing: TextRange.empty,
+    );
   }
 
   void _updateFullPhoneNumber() {
@@ -189,7 +284,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.14),
+                          color: Colors.black.withValues(alpha: 0.14),
                           blurRadius: 24,
                           offset: const Offset(0, 10),
                         ),
@@ -216,10 +311,12 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                             onChanged: (value) {
                               final query = value.trim().toLowerCase();
                               setModalState(() {
-                                filteredCountries = allCountries.where((country) {
-                                  return country.name
-                                          .toLowerCase()
-                                          .contains(query) ||
+                                filteredCountries = allCountries.where((
+                                  country,
+                                ) {
+                                  return country.name.toLowerCase().contains(
+                                        query,
+                                      ) ||
                                       country.phoneCode.contains(query);
                                 }).toList();
                               });
@@ -237,13 +334,15 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                               ),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade300),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                ),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade300),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                ),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -265,7 +364,8 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                             itemBuilder: (context, index) {
                               final country = filteredCountries[index];
                               final isSelected =
-                                  country.countryCode == selectedCountry.countryCode;
+                                  country.countryCode ==
+                                  selectedCountry.countryCode;
 
                               return InkWell(
                                 borderRadius: BorderRadius.circular(10),
@@ -275,16 +375,19 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                                 },
                                 child: Container(
                                   height: 34,
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: isSelected
-                                        ? vibrantOrange.withOpacity(0.08)
+                                        ? vibrantOrange.withValues(alpha: 0.08)
                                         : Colors.white,
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
                                       color: isSelected
-                                          ? vibrantOrange.withOpacity(0.28)
+                                          ? vibrantOrange.withValues(
+                                              alpha: 0.28,
+                                            )
                                           : Colors.grey.shade200,
                                     ),
                                   ),
@@ -333,15 +436,20 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
   }
 
   Widget _buildPhoneField({
+    GlobalKey? fieldKey,
     required Country selectedCountry,
     required TextEditingController controller,
+    FocusNode? focusNode,
     required String hintText,
     required VoidCallback onCountryTap,
     required VoidCallback onChanged,
     bool isRequired = true,
   }) {
     return TextFormField(
+      key: fieldKey,
       controller: controller,
+      focusNode: focusNode,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
       keyboardType: const TextInputType.numberWithOptions(decimal: false),
       style: GoogleFonts.poppins(
         fontSize: 14,
@@ -356,10 +464,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
         ),
         filled: true,
         fillColor: Colors.white,
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 0,
-          minHeight: 0,
-        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
         prefixIcon: Padding(
           padding: const EdgeInsets.only(left: 6, right: 8),
           child: GestureDetector(
@@ -432,24 +537,38 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
         if (!RegExp(r'^[0-9]+$').hasMatch(text)) {
           return 'Only digits allowed';
         }
+        if (text.startsWith('0')) {
+          return 'Phone number cannot start with 0';
+        }
         if (text.length < 7) {
-          return 'Enter a valid phone number';
+          return 'Phone number must be at least 7 digits';
+        }
+        if (text.length > 12) {
+          return 'Phone number can be at most 12 digits';
         }
         return null;
       },
+      inputFormatters: [
+        const LocalPhoneInputFormatter(maxLength: 12),
+      ],
       onChanged: (_) => onChanged(),
     );
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      await _focusFirstInvalidField();
+      return;
+    }
 
     _updateFullPhoneNumber();
     _updateFullPhoneNumber2();
 
     if (_fullPhoneNumber == null || _fullPhoneNumber!.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid phone number')),
+        const SnackBar(
+          content: Text('Enter 7 to 12 digits and do not start with 0'),
+        ),
       );
       return;
     }
@@ -468,28 +587,16 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
     if (!mounted) return;
 
     if (result['success']) {
-      // Show success message then navigate directly to BusinessDetailsScreen
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Success!',
-        message: result['message']?.toString() ?? '',
-        icon: Icons.check_circle,
-        iconColor: successGreen,
-        onPositivePressed: () {
-          Navigator.of(context).pop(); // close dialog
-          // Navigate to BusinessDetailsScreen
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (context) => BusinessDetailsScreen(
-                email: widget.email,
-                initialData: widget.businessDataForSave,
-                branchesDataForSave: widget.branchesDataForSave,
-                maxEnabledStep: math.max(widget.maxEnabledStep, 4),
-              ),
-            ),
-          );
-        },
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => BusinessDetailsScreen(
+            email: widget.email,
+            initialData: widget.businessDataForSave,
+            branchesDataForSave: widget.branchesDataForSave,
+            maxEnabledStep: math.max(widget.maxEnabledStep, 4),
+          ),
+        ),
       );
     } else {
       SuccessDialog.showCenteredDialog(
@@ -518,263 +625,346 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  vibrantOrange.withOpacity(0.05),
-                  deepPurple.withOpacity(0.08),
-                  darkPurple.withOpacity(0.1),
-                  veryDarkPurple.withOpacity(0.05),
+                  vibrantOrange.withValues(alpha: 0.05),
+                  deepPurple.withValues(alpha: 0.08),
+                  darkPurple.withValues(alpha: 0.1),
+                  veryDarkPurple.withValues(alpha: 0.05),
                 ],
               ),
             ),
           ),
+          const Positioned.fill(child: AppTextureOverlay()),
 
-          // Back button
-          ModernBackButton(
-            topOffset: 8,
-            onPressed: () => Navigator.pop(context),
-          ),
-
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 80,
-                bottom: 80,
-                left: isDesktop ? 32 : 16,
-                right: isDesktop ? 32 : 16,
-              ),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 500),
-                child: FadeTransition(
-                  opacity: _fadeAnimation,
-                  child: SlideTransition(
-                    position: _slideAnimation,
-                    child: Container(
-                      padding: EdgeInsets.all(isDesktop ? 40 : 24),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.8),
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 20,
-                            offset: const Offset(0, 5),
-                          ),
-                        ],
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 68,
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        top: 8,
+                        left: 0,
+                        right: 0,
+                        child: StepIndicator(
+                          currentStep: 3,
+                          email: widget.email,
+                          allowNavigation: true,
+                          maxEnabledStep: widget.maxEnabledStep,
+                          personalDataOverride: widget.initialData,
+                          businessDataOverride: widget.businessDataForSave,
+                          branchesDataOverride: widget.branchesDataForSave,
+                        ),
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Icon
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [vibrantOrange, deepPurple],
+                    ],
+                  ),
+                ),
+                const OnboardingHeaderLine(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      isDesktop ? 32 : 16,
+                      16,
+                      isDesktop ? 32 : 16,
+                      80,
+                    ),
+                    child: Center(
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 500),
+                        child: FadeTransition(
+                          opacity: _fadeAnimation,
+                          child: SlideTransition(
+                            position: _slideAnimation,
+                            child: Container(
+                              padding: EdgeInsets.fromLTRB(
+                                isDesktop ? 40 : 24,
+                                isDesktop ? 22 : 16,
+                                isDesktop ? 40 : 24,
+                                isDesktop ? 40 : 24,
                               ),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.person_outline,
-                              color: Colors.white,
-                              size: 40,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          Text(
-                            'Personal Details',
-                            style: GoogleFonts.pacifico(
-                              fontSize: 28,
-                              color: deepPurple,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Tell us about yourself',
-                            style: GoogleFonts.poppins(
-                              fontSize: 16,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                          const SizedBox(height: 30),
-                          Form(
-                            key: _formKey,
-                            child: Column(
-                              children: [
-                                // First Name
-                                TextFormField(
-                                  controller: _firstNameController,
-                                  decoration: InputDecoration(
-                                    labelText: 'First Name',
-                                    labelStyle: TextStyle(
-                                      color: deepPurple.withOpacity(0.7),
-                                    ),
-                                    prefixIcon: Icon(Icons.person, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(
-                                        color: vibrantOrange,
-                                        width: 2,
-                                      ),
-                                    ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.8),
+                                borderRadius: BorderRadius.circular(30),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black12,
+                                    blurRadius: 20,
+                                    offset: const Offset(0, 5),
                                   ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'First name is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Last Name
-                                TextFormField(
-                                  controller: _lastNameController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Last Name',
-                                    labelStyle: TextStyle(
-                                      color: deepPurple.withOpacity(0.7),
-                                    ),
-                                    prefixIcon: Icon(Icons.person, color: vibrantOrange),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(15),
-                                      borderSide: BorderSide(
-                                        color: vibrantOrange,
-                                        width: 2,
-                                      ),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (value == null || value.trim().isEmpty) {
-                                      return 'Last name is required';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Phone Number
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    'Phone Number',
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      color: deepPurple.withOpacity(0.75),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                _buildPhoneField(
-                                  selectedCountry: _selectedCountry,
-                                  controller: _phoneNumberController,
-                                  hintText: 'Phone number',
-                                  onCountryTap: () => _showCompactCountryPicker(
-                                    selectedCountry: _selectedCountry,
-                                    onSelected: (country) {
-                                      setState(() {
-                                        _selectedCountry = country;
-                                        _updateFullPhoneNumber();
-                                      });
-                                    },
-                                  ),
-                                  onChanged: _updateFullPhoneNumber,
-                                ),
-                                const SizedBox(height: 16),
-
-                                // Secondary Phone (optional)
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    'Secondary Phone (optional)',
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      color: deepPurple.withOpacity(0.75),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                _buildPhoneField(
-                                  selectedCountry: _selectedCountry2,
-                                  controller: _phone2Controller,
-                                  hintText: 'Secondary phone',
-                                  isRequired: false,
-                                  onCountryTap: () => _showCompactCountryPicker(
-                                    selectedCountry: _selectedCountry2,
-                                    onSelected: (country) {
-                                      setState(() {
-                                        _selectedCountry2 = country;
-                                        _updateFullPhoneNumber2();
-                                      });
-                                    },
-                                  ),
-                                  onChanged: _updateFullPhoneNumber2,
-                                ),
-                                const SizedBox(height: 30),
-
-                                // Submit button
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 50,
-                                  child: ElevatedButton(
-                                    onPressed: _isLoading ? null : _submit,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: vibrantOrange,
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(25),
-                                      ),
-                                      elevation: 3,
-                                    ),
-                                    child: _isLoading
-                                        ? const CircularProgressIndicator(
-                                            color: Colors.white,
-                                          )
-                                        : Text(
-                                            'Continue',
-                                            style: GoogleFonts.poppins(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.bold,
+                                ],
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 72,
+                                    child: Stack(
+                                      alignment: Alignment.topCenter,
+                                      children: [
+                                        Align(
+                                          alignment: Alignment.topCenter,
+                                          child: Container(
+                                            padding: const EdgeInsets.all(12),
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                colors: [
+                                                  vibrantOrange,
+                                                  deepPurple,
+                                                ],
+                                              ),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: const Icon(
+                                              Icons.person_outline,
+                                              color: Colors.white,
+                                              size: 28,
                                             ),
                                           ),
+                                        ),
+                                        Positioned(
+                                          top: 0,
+                                          left: 0,
+                                          child: OnboardingCardBackButton(
+                                            onPressed: () => Navigator.pop(context),
+                                            compact: !isDesktop,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Personal Details',
+                                    style: GoogleFonts.pacifico(
+                                      fontSize: 24,
+                                      color: deepPurple,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                  Form(
+                                    key: _formKey,
+                                    child: Column(
+                                      children: [
+                                        // First Name
+                                        TextFormField(
+                                          key: _firstNameKey,
+                                          controller: _firstNameController,
+                                          focusNode: _firstNameFocusNode,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter.allow(
+                                              RegExp(r"[A-Za-z'-]"),
+                                            ),
+                                          ],
+                                          decoration: InputDecoration(
+                                            labelText: 'First Name',
+                                            labelStyle: TextStyle(
+                                              color: deepPurple.withValues(
+                                                alpha: 0.7,
+                                              ),
+                                            ),
+                                            prefixIcon: Icon(
+                                              Icons.person,
+                                              color: vibrantOrange,
+                                            ),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(15),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                            focusedBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(15),
+                                              borderSide: BorderSide(
+                                                color: vibrantOrange,
+                                                width: 2,
+                                              ),
+                                            ),
+                                          ),
+                                          validator: (value) {
+                                            if (value == null ||
+                                                value.trim().isEmpty) {
+                                              return 'First name is required';
+                                            }
+                                            if (value.contains(' ')) {
+                                              return 'Spaces are not allowed';
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                        const SizedBox(height: 16),
+
+                                        // Last Name
+                                        TextFormField(
+                                          key: _lastNameKey,
+                                          controller: _lastNameController,
+                                          focusNode: _lastNameFocusNode,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter.allow(
+                                              RegExp(r"[A-Za-z'-]"),
+                                            ),
+                                          ],
+                                          decoration: InputDecoration(
+                                            labelText: 'Last Name',
+                                            labelStyle: TextStyle(
+                                              color: deepPurple.withValues(
+                                                alpha: 0.7,
+                                              ),
+                                            ),
+                                            prefixIcon: Icon(
+                                              Icons.person,
+                                              color: vibrantOrange,
+                                            ),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(15),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                            focusedBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(15),
+                                              borderSide: BorderSide(
+                                                color: vibrantOrange,
+                                                width: 2,
+                                              ),
+                                            ),
+                                          ),
+                                          validator: (value) {
+                                            if (value == null ||
+                                                value.trim().isEmpty) {
+                                              return 'Last name is required';
+                                            }
+                                            if (value.contains(' ')) {
+                                              return 'Spaces are not allowed';
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                        const SizedBox(height: 16),
+
+                                        // Phone Number
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            'Phone Number',
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w500,
+                                              color: deepPurple.withValues(
+                                                alpha: 0.75,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        _buildPhoneField(
+                                          fieldKey: _phone1Key,
+                                          selectedCountry: _selectedCountry,
+                                          controller: _phoneNumberController,
+                                          focusNode: _phone1FocusNode,
+                                          hintText: 'Phone number',
+                                          onCountryTap: () =>
+                                              _showCompactCountryPicker(
+                                                selectedCountry:
+                                                    _selectedCountry,
+                                                onSelected: (country) {
+                                                  setState(() {
+                                                    _selectedCountry = country;
+                                                    _updateFullPhoneNumber();
+                                                  });
+                                                },
+                                              ),
+                                          onChanged: _updateFullPhoneNumber,
+                                        ),
+                                        const SizedBox(height: 16),
+
+                                        // Secondary Phone (optional)
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            'Secondary Phone (optional)',
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w500,
+                                              color: deepPurple.withValues(
+                                                alpha: 0.75,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        _buildPhoneField(
+                                          fieldKey: _phone2Key,
+                                          selectedCountry: _selectedCountry2,
+                                          controller: _phone2Controller,
+                                          focusNode: _phone2FocusNode,
+                                          hintText: 'Secondary phone',
+                                          isRequired: false,
+                                          onCountryTap: () =>
+                                              _showCompactCountryPicker(
+                                                selectedCountry:
+                                                    _selectedCountry2,
+                                                onSelected: (country) {
+                                                  setState(() {
+                                                    _selectedCountry2 = country;
+                                                    _updateFullPhoneNumber2();
+                                                  });
+                                                },
+                                              ),
+                                          onChanged: _updateFullPhoneNumber2,
+                                        ),
+                                        const SizedBox(height: 30),
+
+                                        // Submit button
+                                        SizedBox(
+                                          width: double.infinity,
+                                          height: 50,
+                                          child: ElevatedButton(
+                                            onPressed: _isLoading
+                                                ? null
+                                                : _submit,
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: vibrantOrange,
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(25),
+                                              ),
+                                              elevation: 3,
+                                            ),
+                                            child: _isLoading
+                                                ? const CircularProgressIndicator(
+                                                    color: Colors.white,
+                                                  )
+                                                : Text(
+                                                    'Continue',
+                                                    style: GoogleFonts.poppins(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-          // Step indicator
-          Positioned(
-            top: 16,
-            left: 0,
-            right: 0,
-            child: StepIndicator(
-              currentStep: 3,
-              email: widget.email,
-              allowNavigation: true,
-              maxEnabledStep: widget.maxEnabledStep,
-              personalDataOverride: widget.initialData,
-              businessDataOverride: widget.businessDataForSave,
-              branchesDataOverride: widget.branchesDataForSave,
+              ],
             ),
           ),
         ],

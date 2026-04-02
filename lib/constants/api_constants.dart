@@ -3,6 +3,8 @@ class ApiConstants {
 
   // Auth endpoints
   static const String register = '$baseUrl/auth/register';
+  static const String checkCredentials = '$baseUrl/auth/check-credentials';
+  static const String updatePassword = '$baseUrl/auth/update-password';
   static const String verifyOtp = '$baseUrl/auth/verify-otp';
   static const String resendOtp = '$baseUrl/auth/resend-otp';
   static const String login = '$baseUrl/auth/login';

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
+import '../utils/website_utils.dart';
 
 class AuthService {
   static final AuthService _instance = AuthService._internal();
@@ -32,28 +33,58 @@ class AuthService {
     required String password,
     required String passwordConfirmation,
   }) async {
-    final response = await http.post(
-      Uri.parse(ApiConstants.register),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'password': password,
-        'password_confirmation': passwordConfirmation,
-      }),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.register),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          'password_confirmation': passwordConfirmation,
+        }),
+      );
+    });
+  }
+
+  Future<Map<String, dynamic>> checkCredentials({required String email}) async {
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.checkCredentials),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      );
+    });
+  }
+
+  Future<Map<String, dynamic>> updatePassword({
+    required String email,
+    required String password,
+    required String passwordConfirmation,
+  }) async {
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.updatePassword),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          'password_confirmation': passwordConfirmation,
+        }),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> verifyOtp({
     required String email,
     required String otp,
   }) async {
-    final response = await http.post(
-      Uri.parse(ApiConstants.verifyOtp),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'otp': otp}),
-    );
-    final result = _handleResponse(response);
+    final result = await _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.verifyOtp),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'otp': otp}),
+      );
+    });
     if (result['success'] == true && result['data']?['token'] != null) {
       await saveToken(result['data']['token']);
     }
@@ -61,12 +92,13 @@ class AuthService {
   }
 
   Future<Map<String, dynamic>> resendOtp({required String email}) async {
-    final response = await http.post(
-      Uri.parse(ApiConstants.resendOtp),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email}),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.resendOtp),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      );
+    });
   }
 
   Future<List<String>> fetchCountryCities({required String country}) async {
@@ -100,12 +132,13 @@ class AuthService {
         final data = body['data'];
         if (data is! List) continue;
 
-        final cities = data
-            .map((item) => item.toString().trim())
-            .where((item) => item.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
+        final cities =
+            data
+                .map((item) => item.toString().trim())
+                .where((item) => item.isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort();
 
         if (cities.isNotEmpty) return cities;
       }
@@ -120,12 +153,13 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    final response = await http.post(
-      Uri.parse(ApiConstants.login),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
-    );
-    final result = _handleResponse(response);
+    final result = await _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.login),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'password': password}),
+      );
+    });
     if (result['success'] == true && result['data']?['token'] != null) {
       await saveToken(result['data']['token']);
     }
@@ -135,28 +169,33 @@ class AuthService {
   Future<Map<String, dynamic>> getCurrentUser() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.get(
-      Uri.parse(ApiConstants.me),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.get(
+        Uri.parse(ApiConstants.me),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+    });
   }
 
   Future<Map<String, dynamic>> logout() async {
     final token = await getToken();
-    if (token == null) return {'success': true, 'message': 'Already logged out'};
-    final response = await http.post(
-      Uri.parse(ApiConstants.logout),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
+    if (token == null) {
+      return {'success': true, 'message': 'Already logged out'};
+    }
+    final result = await _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.logout),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+    });
     await deleteToken();
-    return _handleResponse(response);
+    return result;
   }
 
   // ── Step 3 – Personal details ─────────────────────────────────────────────
@@ -171,21 +210,22 @@ class AuthService {
   }) async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.post(
-      Uri.parse(ApiConstants.owners),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({
-        'first_name': firstName,
-        'last_name': lastName,
-        'email': email,
-        'phone1': phone1,
-        if (phone2 != null) 'phone2': phone2,
-      }),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.owners),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'first_name': firstName,
+          'last_name': lastName,
+          'email': email,
+          'phone1': phone1,
+          if (phone2 != null) 'phone2': phone2,
+        }),
+      );
+    });
   }
 
   /// Onboarding step 3 – save personal details draft.
@@ -197,20 +237,21 @@ class AuthService {
   }) async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.post(
-      Uri.parse(ApiConstants.onboardingPersonal),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({
-        'first_name': firstName,
-        'last_name': lastName,
-        'phone1': phone1,
-        if (phone2 != null) 'phone2': phone2,
-      }),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.onboardingPersonal),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'first_name': firstName,
+          'last_name': lastName,
+          'phone1': phone1,
+          if (phone2 != null) 'phone2': phone2,
+        }),
+      );
+    });
   }
 
   // ── Step 4 – Business details ─────────────────────────────────────────────
@@ -239,22 +280,21 @@ class AuthService {
     if (phone != null && phone.isNotEmpty) body['phone'] = phone;
     if (website != null && website.isNotEmpty) body['website'] = website;
 
-    final response = await http.post(
-      Uri.parse(ApiConstants.business),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode(body),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.business),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(body),
+      );
+    });
   }
 
-  /// Onboarding step 4 – save business draft to user_onboarding table.
-  /// Field names match OnboardingController.saveBusiness validation exactly.
-  /// Required: name
-  /// Optional: category, registration_number, tax_number, email, phone, address, description
-  /// NOT sent: owner_email, country, website (not validated by this endpoint)
+  /// Onboarding step 4 – save business draft to user_onboarding.business_data.
+  /// We send both `name` and `business_name` to satisfy current backend draft
+  /// validation while preserving the business schema needed later on confirm.
   Future<Map<String, dynamic>> saveBusinessDetails({
     required String businessName,
     required String country,
@@ -263,56 +303,36 @@ class AuthService {
     String? phone,
     String? website,
   }) async {
-    return createBusiness(
-      businessName: businessName,
-      ownerEmail: ownerEmail,
-      country: country,
-      email: email,
-      phone: phone,
-      website: website,
-    );
-  }
-
-  Future<Map<String, dynamic>> saveLegacyBusinessDraft({
-    required String name,
-    String? category,
-    String? registrationNumber,
-    String? taxNumber,
-    String? email,
-    String? phone,
-    String? address,
-    String? description,
-  }) async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
 
-    final Map<String, dynamic> body = {'name': name};
-    if (category != null && category.isNotEmpty) body['category'] = category;
-    if (registrationNumber != null && registrationNumber.isNotEmpty) body['registration_number'] = registrationNumber;
-    if (taxNumber != null && taxNumber.isNotEmpty) body['tax_number'] = taxNumber;
+    final Map<String, dynamic> body = {
+      'name': businessName,
+      'business_name': businessName,
+      'owner_email': ownerEmail,
+      'country': country,
+    };
     if (email != null && email.isNotEmpty) body['email'] = email;
     if (phone != null && phone.isNotEmpty) body['phone'] = phone;
-    if (address != null && address.isNotEmpty) body['address'] = address;
-    if (description != null && description.isNotEmpty) body['description'] = description;
+    if (website != null && website.isNotEmpty) body['website'] = website;
 
-    final response = await http.post(
-      Uri.parse(ApiConstants.onboardingBusiness),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode(body),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.onboardingBusiness),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(body),
+      );
+    });
   }
 
   // ── Step 5 – Branch details ───────────────────────────────────────────────
 
   Future<Map<String, dynamic>> createBranch({
-    required String branchId,
     required String businessReference,
     required String branchName,
-    required String branchCode,
     required String ownerEmail,
     required String branchType,
     required int numberOfEmployees,
@@ -328,10 +348,8 @@ class AuthService {
     if (token == null) throw Exception('Not authenticated');
 
     final Map<String, dynamic> body = {
-      'branch_id': branchId,
       'business_reference': businessReference,
       'branch_name': branchName,
-      'branch_code': branchCode,
       'owner_email': ownerEmail,
       'branch_type': branchType,
       'number_of_employees': numberOfEmployees,
@@ -341,37 +359,45 @@ class AuthService {
     if (suburb != null && suburb.isNotEmpty) body['suburb'] = suburb;
     if (province != null && province.isNotEmpty) body['province'] = province;
     if (country != null && country.isNotEmpty) body['country'] = country;
-    if (phoneNumber != null && phoneNumber.isNotEmpty) body['phone_number'] = phoneNumber;
-    if (emailAddress != null && emailAddress.isNotEmpty) body['email_address'] = emailAddress;
+    if (phoneNumber != null && phoneNumber.isNotEmpty) {
+      body['phone_number'] = phoneNumber;
+    }
+    if (emailAddress != null && emailAddress.isNotEmpty) {
+      body['email_address'] = emailAddress;
+    }
 
-    final response = await http.post(
-      Uri.parse(ApiConstants.branches),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode(body),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.branches),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(body),
+      );
+    });
   }
 
-  /// Onboarding step 5 – save branches draft to user_onboarding table.
-  /// Each branch: name (required), phone, email, address, city, country (all nullable).
-  /// NOT sent: branch_id, branch_code, branch_type, number_of_employees (not validated by this endpoint).
+  /// Onboarding step 5 – save branches draft to user_onboarding.branches_data.
+  /// Draft payload may include both simple onboarding keys (`name`, `phone`,
+  /// `email`) and final branch keys (`branch_name`, `phone_number`,
+  /// `email_address`, `branch_type`, `number_of_employees`) so resume and
+  /// confirm can both work from backend data.
   Future<Map<String, dynamic>> saveBranches({
     required List<Map<String, dynamic>> branches,
   }) async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.post(
-      Uri.parse(ApiConstants.onboardingBranches),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({'branches': branches}),
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.onboardingBranches),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'branches': branches}),
+      );
+    });
   }
 
   // ── Step 6 – Confirm onboarding ───────────────────────────────────────────
@@ -379,14 +405,15 @@ class AuthService {
   Future<Map<String, dynamic>> confirmOnboarding() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.post(
-      Uri.parse(ApiConstants.onboardingConfirm),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.post(
+        Uri.parse(ApiConstants.onboardingConfirm),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+    });
   }
 
   Future<Map<String, dynamic>> finalizeOnboarding({
@@ -432,13 +459,17 @@ class AuthService {
         country: businessCountry,
         email: _pickOptionalString(businessData, ['email']),
         phone: _pickOptionalString(businessData, ['phone']),
-        website: _pickOptionalString(businessData, ['website']),
+        website: _normalizeOptionalWebsite(
+          _pickOptionalString(businessData, ['website']),
+        ),
       );
       if (businessResult['success'] != true) {
         return businessResult;
       }
 
-      final businessReference = _extractBusinessReference(businessResult['data']);
+      final businessReference = _extractBusinessReference(
+        businessResult['data'],
+      );
       if (businessReference == null || businessReference.isEmpty) {
         return {
           'success': false,
@@ -448,10 +479,10 @@ class AuthService {
       }
 
       for (final branch in branchesData) {
-        final employees = _pickInt(
-          branch,
-          ['number_of_employees', 'numberOfEmployees'],
-        );
+        final employees = _pickInt(branch, [
+          'number_of_employees',
+          'numberOfEmployees',
+        ]);
         if (employees == null) {
           return {
             'success': false,
@@ -461,13 +492,12 @@ class AuthService {
         }
 
         final branchResult = await createBranch(
-          branchId: _pickString(branch, ['branch_id', 'branchId']),
           businessReference: businessReference,
-          branchName: _pickString(
-            branch,
-            ['branch_name', 'name', 'branchName'],
-          ),
-          branchCode: _pickString(branch, ['branch_code', 'branchCode']),
+          branchName: _pickString(branch, [
+            'branch_name',
+            'name',
+            'branchName',
+          ]),
           ownerEmail: _pickOptionalString(branch, ['owner_email']) ?? email,
           branchType: _pickString(branch, ['branch_type', 'branchType']),
           numberOfEmployees: employees,
@@ -505,17 +535,38 @@ class AuthService {
   Future<Map<String, dynamic>> getOnboardingStatus() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    final response = await http.get(
-      Uri.parse(ApiConstants.onboardingStatus),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-    return _handleResponse(response);
+    return _performRequest(() {
+      return http.get(
+        Uri.parse(ApiConstants.onboardingStatus),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+    });
   }
 
   // ── Response handler ──────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> _performRequest(
+    Future<http.Response> Function() request,
+  ) async {
+    try {
+      final response = await request();
+      return _handleResponse(response);
+    } catch (_) {
+      return {
+        'success': false,
+        'message': 'Request failed. Please try again.',
+        'errors': const {},
+        'needs_verification': false,
+        'email_taken': false,
+        'password_error': false,
+        'statusCode': 0,
+        'rawBody': '',
+      };
+    }
+  }
 
   Map<String, dynamic> _handleResponse(http.Response response) {
     final rawBody = response.body.trim();
@@ -530,11 +581,19 @@ class AuthService {
           'needs_verification': _needsVerification(json),
           'email_taken': _hasEmailTakenError(json),
           'password_error': _hasPasswordError(json),
+          'retry_after_seconds': _extractRetryAfterSeconds(
+            json,
+            fallbackMessage: rawBody,
+            response: response,
+          ),
           'statusCode': response.statusCode,
         };
       }
 
       final message =
+          (response.statusCode >= 500
+              ? 'Server error. Please try again in a moment.'
+              : null) ??
           _extractErrorMessage(json) ??
           _extractMessage(json) ??
           'Request failed with status ${response.statusCode}.';
@@ -543,9 +602,17 @@ class AuthService {
         'success': false,
         'message': message,
         'errors': json['errors'] ?? {},
-        'needs_verification': _needsVerification(json, fallbackMessage: message),
+        'needs_verification': _needsVerification(
+          json,
+          fallbackMessage: message,
+        ),
         'email_taken': _hasEmailTakenError(json),
         'password_error': _hasPasswordError(json, fallbackMessage: message),
+        'retry_after_seconds': _extractRetryAfterSeconds(
+          json,
+          fallbackMessage: message,
+          response: response,
+        ),
         'statusCode': response.statusCode,
         'rawBody': rawBody,
       };
@@ -562,6 +629,11 @@ class AuthService {
         ),
         'email_taken': _looksLikeEmailTaken(rawBody),
         'password_error': _looksLikePasswordError(rawBody),
+        'retry_after_seconds': _extractRetryAfterSeconds(
+          const {},
+          fallbackMessage: rawBody,
+          response: response,
+        ),
         'statusCode': response.statusCode,
         'rawBody': rawBody,
       };
@@ -596,7 +668,8 @@ class AuthService {
 
   String? _extractErrorMessage(Map<String, dynamic> json) {
     final validationMessage = json['message']?.toString().trim().toLowerCase();
-    final shouldPreferFieldErrors = validationMessage == 'validation failed' ||
+    final shouldPreferFieldErrors =
+        validationMessage == 'validation failed' ||
         validationMessage == 'the given data was invalid.' ||
         validationMessage == 'the given data was invalid';
 
@@ -666,10 +739,7 @@ class AuthService {
         _looksLikeEmailTaken(json['error']?.toString());
   }
 
-  bool _hasPasswordError(
-    Map<String, dynamic> json, {
-    String? fallbackMessage,
-  }) {
+  bool _hasPasswordError(Map<String, dynamic> json, {String? fallbackMessage}) {
     final errors = json['errors'];
     if (errors is Map<String, dynamic>) {
       for (final key in ['password', 'email']) {
@@ -710,6 +780,90 @@ class AuthService {
         text.contains('password is incorrect') ||
         text.contains('invalid credentials') ||
         text.contains('credentials do not match');
+  }
+
+  int? _extractRetryAfterSeconds(
+    Map<String, dynamic> json, {
+    String? fallbackMessage,
+    http.Response? response,
+  }) {
+    final directCandidates = [
+      json['retry_after'],
+      json['retryAfter'],
+      json['retry_after_seconds'],
+      json['retryAfterSeconds'],
+      json['seconds_remaining'],
+      json['secondsRemaining'],
+      json['wait_seconds'],
+      json['waitSeconds'],
+    ];
+
+    final data = json['data'];
+    if (data is Map<String, dynamic>) {
+      directCandidates.addAll([
+        data['retry_after'],
+        data['retryAfter'],
+        data['retry_after_seconds'],
+        data['retryAfterSeconds'],
+        data['seconds_remaining'],
+        data['secondsRemaining'],
+        data['wait_seconds'],
+        data['waitSeconds'],
+      ]);
+    }
+
+    for (final candidate in directCandidates) {
+      final parsed = _parseRetryAfterValue(candidate);
+      if (parsed != null && parsed > 0) return parsed;
+    }
+
+    final headerValue = response?.headers['retry-after'];
+    final headerSeconds = _parseRetryAfterValue(headerValue);
+    if (headerSeconds != null && headerSeconds > 0) {
+      return headerSeconds;
+    }
+
+    return _extractRetryAfterFromText(
+      _extractMessage(json) ?? json['error']?.toString() ?? fallbackMessage,
+    );
+  }
+
+  int? _parseRetryAfterValue(dynamic value) {
+    if (value is int) return value;
+    if (value is double) return value.ceil();
+    if (value is String) {
+      return int.tryParse(value.trim());
+    }
+    return null;
+  }
+
+  int? _extractRetryAfterFromText(String? message) {
+    final text = message?.trim().toLowerCase();
+    if (text == null || text.isEmpty) return null;
+    if (!(text.contains('wait') ||
+        text.contains('retry') ||
+        text.contains('resend') ||
+        text.contains('otp'))) {
+      return null;
+    }
+
+    final minuteMatch = RegExp(
+      r'(\d+)\s*(minute|minutes|min)\b',
+    ).firstMatch(text);
+    if (minuteMatch != null) {
+      final minutes = int.tryParse(minuteMatch.group(1) ?? '');
+      if (minutes != null && minutes > 0) return minutes * 60;
+    }
+
+    final secondMatch = RegExp(
+      r'(\d+)\s*(second|seconds|sec|secs|s)\b',
+    ).firstMatch(text);
+    if (secondMatch != null) {
+      final seconds = int.tryParse(secondMatch.group(1) ?? '');
+      if (seconds != null && seconds > 0) return seconds;
+    }
+
+    return null;
   }
 
   String _pickString(Map<String, dynamic> data, List<String> keys) {
@@ -761,5 +915,15 @@ class AuthService {
     }
 
     return null;
+  }
+
+  String? _normalizeOptionalWebsite(String? website) {
+    final text = website?.trim();
+    if (text == null || text.isEmpty) return null;
+    final normalized = normalizeWebsiteValue(text);
+    if (!isValidWebsiteValue(normalized)) {
+      throw ArgumentError('Enter a valid website.');
+    }
+    return canonicalizeWebsiteValue(normalized);
   }
 }

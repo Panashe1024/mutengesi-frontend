@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../constants/colors.dart';
 import '../screens/onboarding/onboarding_router.dart';
 import '../services/auth_service.dart';
-import '../services/auth_storage.dart';
 
 class StepIndicator extends StatefulWidget {
   final int currentStep;
@@ -243,18 +242,12 @@ class _StepIndicatorState extends State<StepIndicator>
       return;
     }
 
-    final data = await AuthStorage.mergeOnboardingDrafts(
-      email: widget.email!,
-      onboardingData: result['data'] as Map<String, dynamic>?,
-    );
+    final data = result['data'] as Map<String, dynamic>? ?? <String, dynamic>{};
     if (!context.mounted) return;
-    final resolvedPersonalData = widget.personalDataOverride ??
-        data['personal_data'] as Map<String, dynamic>?;
-    final resolvedBusinessData = _mergeMaps(
-      data['business_data'] as Map<String, dynamic>?,
-      widget.businessDataOverride,
-    );
-    final resolvedBranchesData = widget.branchesDataOverride ??
+    final resolvedPersonalData = data['personal_data'] as Map<String, dynamic>?;
+    final resolvedBusinessData =
+        data['business_data'] as Map<String, dynamic>?;
+    final resolvedBranchesData =
         _normalizeBranches(data['branches_data'] as List<dynamic>?);
 
     final nextScreen = OnboardingRouter.getScreen(
@@ -296,14 +289,6 @@ class _StepIndicatorState extends State<StepIndicator>
       return widget.currentStep >= 3;
     }
     return false;
-  }
-
-  Map<String, dynamic>? _mergeMaps(
-    Map<String, dynamic>? base,
-    Map<String, dynamic>? override,
-  ) {
-    if (base == null && override == null) return null;
-    return {...?base, ...?override};
   }
 
   List<Map<String, dynamic>>? _normalizeBranches(List<dynamic>? branches) {

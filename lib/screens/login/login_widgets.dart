@@ -14,6 +14,18 @@ class LoginWidgetsMethods {
     return RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email);
   }
 
+  bool _hasResendCooldown(Map<String, dynamic> result) {
+    final retryAfter = result['retry_after_seconds'];
+    return retryAfter is int && retryAfter > 0;
+  }
+
+  bool _shouldRedirectToOtp(Map<String, dynamic> result) {
+    return result['success'] == true ||
+        result['needs_verification'] == true ||
+        result['email_taken'] == true ||
+        _hasResendCooldown(result);
+  }
+
   Future<void> authenticateWithBiometrics({
     required Function(bool) onAuthInProgress,
     required BuildContext context,
@@ -98,7 +110,10 @@ class LoginWidgetsMethods {
 
     onLoading(true);
 
-    final trimmedEmail = email.trim();
+    final trimmedEmail = email.trim().toLowerCase().replaceAll(
+      RegExp(r'\s+'),
+      '',
+    );
     final result = await AuthService().login(
       email: trimmedEmail,
       password: password,
@@ -125,22 +140,33 @@ class LoginWidgetsMethods {
     } else {
       // Check if the error indicates unverified email
       if (result['needs_verification'] == true) {
+        final resendResult = await AuthService().resendOtp(email: trimmedEmail);
+
+        if (!context.mounted) return;
+
+        if (_shouldRedirectToOtp(resendResult)) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (context) => OtpVerificationScreen(
+                email: trimmedEmail,
+                initialResendCooldownSeconds:
+                    resendResult['retry_after_seconds'] as int?,
+              ),
+            ),
+          );
+          return;
+        }
+
         SuccessDialog.showCenteredDialog(
           context: context,
           title: 'Message',
-          message: result['message']?.toString() ?? '',
-          icon: Icons.mark_email_read,
-          iconColor: vibrantOrange,
-          onPositivePressed: () {
-            Navigator.of(context).pop();
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(
-                builder: (context) =>
-                    OtpVerificationScreen(email: trimmedEmail),
-              ),
-            );
-          },
+          message:
+              resendResult['message']?.toString() ??
+              result['message']?.toString() ??
+              '',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
         );
       } else {
         SuccessDialog.showCenteredDialog(

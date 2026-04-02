@@ -8,8 +8,9 @@ import '../../constants/dialog.dart';
 import '../onboarding/onboarding_router.dart';
 import 'otp_verification_screen.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/app_texture_overlay.dart';
+import '../../widgets/onboarding_header_line.dart';
 import '../../widgets/step_indicator.dart';
-import '../../widgets/modern_back_button.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -18,7 +19,8 @@ class RegisterScreen extends StatefulWidget {
   State<RegisterScreen> createState() => _RegisterScreenState();
 }
 
-class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProviderStateMixin {
+class _RegisterScreenState extends State<RegisterScreen>
+    with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -42,10 +44,72 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
   ];
 
   final List<String> _sliderCaptions = [
-    'Manage your sales effortlessly',
-    'Track inventory in real-time',
-    'Grow your business with insights',
+    'Run sales with less friction',
+    'Keep stock and branches aligned',
+    'Set up faster and start selling',
   ];
+
+  void _normalizeEmailInput() {
+    final lowercase = _emailController.text.toLowerCase().replaceAll(
+      RegExp(r'\s+'),
+      '',
+    );
+    if (_emailController.text == lowercase) return;
+    _emailController.value = _emailController.value.copyWith(
+      text: lowercase,
+      selection: TextSelection.collapsed(offset: lowercase.length),
+      composing: TextRange.empty,
+    );
+  }
+
+  String? _validatePassword(String? value) {
+    final text = value ?? '';
+    if (text.isEmpty) return AppConstants.passwordRequired;
+    if (text.length < 8) return 'Password must be at least 8 characters';
+    if (!RegExp(r'[A-Z]').hasMatch(text)) {
+      return 'Include at least one uppercase letter';
+    }
+    if (!RegExp(r'[0-9]').hasMatch(text)) return 'Include at least one number';
+    if (!RegExp(r'[!@#$%^&*(),.?\":{}|<>_\-\\/\[\];+=~`]').hasMatch(text)) {
+      return 'Include at least one special character';
+    }
+    return null;
+  }
+
+  double _passwordStrength(String password) {
+    if (password.isEmpty) return 0;
+    if (password.length < 8) {
+      return (password.length / 8) * 0.2;
+    }
+
+    var score = 0.4;
+    if (RegExp(r'[A-Z]').hasMatch(password)) score += 0.2;
+    if (RegExp(r'[0-9]').hasMatch(password)) score += 0.2;
+    if (RegExp(r'[!@#$%^&*(),.?\":{}|<>_\-\\/\[\];+=~`]').hasMatch(password)) {
+      score += 0.2;
+    }
+    return score.clamp(0, 1).toDouble();
+  }
+
+  String _passwordStrengthLabel(String password) {
+    final strength = _passwordStrength(password);
+    if (password.isEmpty) {
+      return 'Use 8+ chars, 1 uppercase, 1 number, 1 symbol';
+    }
+    if (password.length < 8) return 'Too short';
+    if (strength <= 0.25) return 'Weak password';
+    if (strength <= 0.5) return 'Fair password';
+    if (strength <= 0.75) return 'Good password';
+    return 'Strong password';
+  }
+
+  Color _passwordStrengthColor(String password) {
+    final strength = _passwordStrength(password);
+    if (strength <= 0.25) return errorRed;
+    if (strength <= 0.5) return Colors.orange;
+    if (strength <= 0.75) return vibrantOrange;
+    return successGreen;
+  }
 
   @override
   void initState() {
@@ -57,9 +121,10 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeIn),
     );
-    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.2), end: Offset.zero).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
+    _slideAnimation =
+        Tween<Offset>(begin: const Offset(0, 0.2), end: Offset.zero).animate(
+          CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
+        );
     _animationController.forward();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -98,6 +163,18 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     super.dispose();
   }
 
+  bool _hasResendCooldown(Map<String, dynamic> result) {
+    final retryAfter = result['retry_after_seconds'];
+    return retryAfter is int && retryAfter > 0;
+  }
+
+  bool _shouldRedirectToOtp(Map<String, dynamic> result) {
+    return result['success'] == true ||
+        result['needs_verification'] == true ||
+        result['email_taken'] == true ||
+        _hasResendCooldown(result);
+  }
+
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -105,6 +182,96 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
 
     final email = _emailController.text.trim();
     final password = _passwordController.text;
+
+    final credentialCheck = await AuthService().checkCredentials(email: email);
+
+    if (!mounted) return;
+
+    if (credentialCheck['success'] != true) {
+      setState(() => _isLoading = false);
+      SuccessDialog.showCenteredDialog(
+        context: context,
+        title: 'Message',
+        message: credentialCheck['message']?.toString() ?? '',
+        icon: Icons.error_outline,
+        iconColor: errorRed,
+      );
+      return;
+    }
+
+    final isValidCredentialEmail = credentialCheck['data']?['is_valid'] == true;
+
+    if (!isValidCredentialEmail) {
+      final updatePasswordResult = await AuthService().updatePassword(
+        email: email,
+        password: password,
+        passwordConfirmation: _confirmPasswordController.text,
+      );
+
+      if (!mounted) return;
+
+      if (updatePasswordResult['success'] == true) {
+        final resendResult = await AuthService().resendOtp(email: email);
+
+        if (!mounted) return;
+
+        setState(() => _isLoading = false);
+        if (_shouldRedirectToOtp(resendResult)) {
+          _goToOtpScreen(
+            email,
+            resendCooldownSeconds: resendResult['retry_after_seconds'] as int?,
+          );
+        } else {
+          SuccessDialog.showCenteredDialog(
+            context: context,
+            title: 'Message',
+            message: resendResult['message']?.toString() ?? '',
+            icon: Icons.error_outline,
+            iconColor: errorRed,
+          );
+        }
+        return;
+      }
+
+      final resendResult = await AuthService().resendOtp(email: email);
+
+      if (!mounted) return;
+
+      if (_shouldRedirectToOtp(resendResult)) {
+        setState(() => _isLoading = false);
+        _goToOtpScreen(
+          email,
+          resendCooldownSeconds: resendResult['retry_after_seconds'] as int?,
+        );
+        return;
+      }
+
+      final result = await AuthService().register(
+        email: email,
+        password: password,
+        passwordConfirmation: _confirmPasswordController.text,
+      );
+
+      if (!mounted) return;
+
+      if (_shouldRedirectToOtp(result)) {
+        setState(() => _isLoading = false);
+        _goToOtpScreen(
+          email,
+          resendCooldownSeconds: result['retry_after_seconds'] as int?,
+        );
+      } else {
+        setState(() => _isLoading = false);
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message: result['message']?.toString() ?? '',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
+        );
+      }
+      return;
+    }
 
     final loginResult = await AuthService().login(
       email: email,
@@ -139,11 +306,10 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
 
       if (!mounted) return;
 
-      if (resendResult['success'] == true) {
-        _showOtpRedirectDialog(
-          title: 'Message',
-          message: resendResult['message']?.toString() ?? '',
-          email: email,
+      if (_shouldRedirectToOtp(resendResult)) {
+        _goToOtpScreen(
+          email,
+          resendCooldownSeconds: resendResult['retry_after_seconds'] as int?,
         );
       } else {
         SuccessDialog.showCenteredDialog(
@@ -156,68 +322,28 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
       }
       return;
     }
-
-    final result = await AuthService().register(
-      email: email,
-      password: password,
-      passwordConfirmation: _confirmPasswordController.text,
-    );
-
     setState(() => _isLoading = false);
 
     if (!mounted) return;
 
-    if (result['success']) {
-      _showOtpRedirectDialog(
-        title: 'Message',
-        message: result['message']?.toString() ?? '',
-        email: email,
-      );
-    } else if (result['needs_verification'] == true) {
-      _showOtpRedirectDialog(
-        title: 'Message',
-        message: result['message']?.toString() ?? '',
-        email: email,
-      );
-    } else if (result['email_taken'] == true) {
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Message',
-        message: loginResult['message']?.toString() ?? '',
-        icon: Icons.error_outline,
-        iconColor: errorRed,
-      );
-    } else {
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Message',
-        message: result['message']?.toString() ?? '',
-        icon: Icons.error_outline,
-        iconColor: errorRed,
-      );
-    }
-  }
-
-  void _showOtpRedirectDialog({
-    required String title,
-    required String message,
-    required String email,
-  }) {
     SuccessDialog.showCenteredDialog(
       context: context,
-      title: title,
-      message: message,
-      icon: Icons.mark_email_read,
-      iconColor: vibrantOrange,
-      onPositivePressed: () {
-        Navigator.of(context).pop();
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => OtpVerificationScreen(email: email),
-          ),
-        );
-      },
+      title: 'Message',
+      message: loginResult['message']?.toString() ?? '',
+      icon: Icons.error_outline,
+      iconColor: errorRed,
+    );
+  }
+
+  void _goToOtpScreen(String email, {int? resendCooldownSeconds}) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OtpVerificationScreen(
+          email: email,
+          initialResendCooldownSeconds: resendCooldownSeconds,
+        ),
+      ),
     );
   }
 
@@ -236,7 +362,8 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
         currentStep: mergedOnboarding['current_step'] ?? 1,
         email: email,
         businessReference:
-            (mergedOnboarding['business_data'] as Map<String, dynamic>?)?['business_reference'],
+            (mergedOnboarding['business_data']
+                as Map<String, dynamic>?)?['business_reference'],
         personalData: mergedOnboarding['personal_data'],
         businessData: mergedOnboarding['business_data'],
         branchesData: mergedOnboarding['branches_data'],
@@ -248,10 +375,7 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
       return;
     }
 
-    _navigateFromOnboardingStatus(
-      email: email,
-      statusData: null,
-    );
+    _navigateFromOnboardingStatus(email: email, statusData: null);
   }
 
   void _navigateFromOnboardingStatus({
@@ -271,7 +395,8 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
       currentStep: mergedData['current_step'] ?? 0,
       email: email,
       businessReference:
-          (mergedData['business_data'] as Map<String, dynamic>?)?['business_reference'],
+          (mergedData['business_data']
+              as Map<String, dynamic>?)?['business_reference'],
       personalData: mergedData['personal_data'],
       businessData: mergedData['business_data'],
       branchesData: mergedData['branches_data'],
@@ -282,408 +407,702 @@ class _RegisterScreenState extends State<RegisterScreen> with SingleTickerProvid
     );
   }
 
+  Widget _buildPromoChip(String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.poppins(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPromoPanel({required bool isTablet}) {
+    return FadeTransition(
+      opacity: _fadeAnimation,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(-0.1, 0), end: Offset.zero)
+            .animate(
+              CurvedAnimation(
+                parent: _animationController,
+                curve: Curves.easeOut,
+              ),
+            ),
+        child: Container(
+          margin: EdgeInsets.only(right: isTablet ? 20 : 32),
+          padding: EdgeInsets.all(isTablet ? 22 : 28),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(34),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [deepPurple, darkPurple, veryDarkPurple],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: deepPurple.withValues(alpha: 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 16),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.7, end: 1),
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutBack,
+                builder: (context, value, child) {
+                  return Transform.scale(
+                    scale: value,
+                    alignment: Alignment.topLeft,
+                    child: child,
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: vibrantOrange.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: vibrantOrange.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Text(
+                    'Simple setup',
+                    style: GoogleFonts.poppins(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              RichText(
+                text: TextSpan(
+                  style: GoogleFonts.poppins(
+                    height: 1.05,
+                    fontSize: isTablet ? 28 : 34,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                  children: [
+                    const TextSpan(text: 'Create your\n'),
+                    TextSpan(
+                      text: 'account',
+                      style: TextStyle(color: vibrantOrange),
+                    ),
+                    const TextSpan(text: '\nfaster'),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  _buildPromoChip('Fast signup'),
+                  _buildPromoChip('Branch ready'),
+                  _buildPromoChip('Progress saved'),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                height: isTablet ? 210 : 240,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      blurRadius: 20,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      PageView.builder(
+                        controller: _pageController,
+                        itemCount: _sliderImages.length,
+                        onPageChanged: (index) {
+                          setState(() => _currentPage = index);
+                        },
+                        itemBuilder: (context, index) {
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(
+                                _sliderImages[index],
+                                fit: BoxFit.cover,
+                                loadingBuilder:
+                                    (context, child, loadingProgress) {
+                                      if (loadingProgress == null) return child;
+                                      return Container(
+                                        color: Colors.grey[300],
+                                        child: const Center(
+                                          child: CircularProgressIndicator(),
+                                        ),
+                                      );
+                                    },
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Container(
+                                    color: deepPurple.withValues(alpha: 0.2),
+                                    child: Center(
+                                      child: Icon(
+                                        Icons.broken_image,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.8,
+                                        ),
+                                        size: 44,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      veryDarkPurple.withValues(alpha: 0.22),
+                                      veryDarkPurple.withValues(alpha: 0.78),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 22,
+                                right: 22,
+                                bottom: 22,
+                                child: TweenAnimationBuilder<double>(
+                                  tween: Tween(begin: 12, end: 0),
+                                  duration: const Duration(milliseconds: 500),
+                                  curve: Curves.easeOut,
+                                  builder: (context, value, child) {
+                                    return Transform.translate(
+                                      offset: Offset(0, value),
+                                      child: child,
+                                    );
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.16,
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _sliderCaptions[_currentPage],
+                                      style: GoogleFonts.poppins(
+                                        color: Colors.white,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      Positioned(
+                        top: 18,
+                        right: 18,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(
+                              _sliderImages.length,
+                              (index) => AnimatedContainer(
+                                duration: const Duration(milliseconds: 250),
+                                width: _currentPage == index ? 22 : 8,
+                                height: 8,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  color: _currentPage == index
+                                      ? vibrantOrange
+                                      : Colors.white.withValues(alpha: 0.55),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRegisterForm(bool isDesktop, bool isMobile) {
+    return FadeTransition(
+      opacity: _fadeAnimation,
+      child: SlideTransition(
+        position: _slideAnimation,
+        child: Container(
+          padding: EdgeInsets.all(isDesktop ? 40 : 24),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.84),
+            borderRadius: BorderRadius.circular(30),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black12,
+                blurRadius: 20,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isMobile)
+                Align(
+                  alignment: Alignment.topLeft,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _isLoading ? null : () => Navigator.pop(context),
+                      borderRadius: BorderRadius.circular(999),
+                      child: const SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: Icon(
+                          Icons.first_page_rounded,
+                          color: deepPurple,
+                          size: 28,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (isMobile) const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [vibrantOrange, deepPurple],
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.point_of_sale_rounded,
+                      color: Colors.white,
+                      size: 30,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    AppConstants.appName,
+                    style: GoogleFonts.pacifico(
+                      fontSize: 28,
+                      color: deepPurple,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Create your account',
+                style: GoogleFonts.poppins(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: darkPurple,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Start with your login details and we will take you through the rest.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: Colors.grey[600],
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 30),
+              Form(
+                key: _formKey,
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      textCapitalization: TextCapitalization.none,
+                      onChanged: (_) => _normalizeEmailInput(),
+                      decoration: InputDecoration(
+                        labelText: 'Email',
+                        labelStyle: TextStyle(
+                          color: deepPurple.withValues(alpha: 0.7),
+                        ),
+                        prefixIcon: Icon(
+                          Icons.email_outlined,
+                          color: vibrantOrange,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide(
+                            color: vibrantOrange,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        final text = value?.trim().toLowerCase() ?? '';
+                        if (text.isEmpty) return AppConstants.emailRequired;
+                        if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(text)) {
+                          return AppConstants.validEmailRequired;
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _passwordController,
+                      obscureText: _obscurePassword,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        hintText: 'Example: SecurePass1!',
+                        labelStyle: TextStyle(
+                          color: deepPurple.withValues(alpha: 0.7),
+                        ),
+                        prefixIcon: Icon(
+                          Icons.lock_outline,
+                          color: vibrantOrange,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                            color: deepPurple,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide(
+                            color: vibrantOrange,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      validator: _validatePassword,
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _passwordStrengthLabel(_passwordController.text),
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: _passwordStrengthColor(
+                            _passwordController.text,
+                          ),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        minHeight: 6,
+                        value: _passwordStrength(_passwordController.text),
+                        backgroundColor: Colors.grey.shade200,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          _passwordStrengthColor(_passwordController.text),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Use at least 8 characters with an uppercase letter, a number, and a symbol.',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: Colors.grey[600],
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _confirmPasswordController,
+                      obscureText: _obscureConfirmPassword,
+                      decoration: InputDecoration(
+                        labelText: 'Confirm Password',
+                        labelStyle: TextStyle(
+                          color: deepPurple.withValues(alpha: 0.7),
+                        ),
+                        prefixIcon: Icon(
+                          Icons.lock_outline,
+                          color: vibrantOrange,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscureConfirmPassword
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                            color: deepPurple,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscureConfirmPassword =
+                                !_obscureConfirmPassword,
+                          ),
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide(
+                            color: vibrantOrange,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return 'Please confirm your password';
+                        }
+                        final passwordError = _validatePassword(value);
+                        if (passwordError != null) return passwordError;
+                        if (value != _passwordController.text) {
+                          return 'Passwords do not match';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 30),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: _isLoading ? null : _register,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: vibrantOrange,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(25),
+                          ),
+                          elevation: 3,
+                        ),
+                        child: _isLoading
+                            ? const CircularProgressIndicator(
+                                color: Colors.white,
+                              )
+                            : Text(
+                                'Sign Up',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    "Already have an account? ",
+                    style: TextStyle(color: Colors.grey[600]),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Text(
+                      'Login',
+                      style: GoogleFonts.poppins(
+                        color: vibrantOrange,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    final isDesktop = size.width > 900;
+    final isMobile = size.width <= 760;
+    final isDesktop = size.width > 1100;
+    final isTablet = size.width > 760 && size.width <= 1100;
+    final showPromoPanel = size.width > 760;
 
     return Scaffold(
       backgroundColor: Colors.white,
       body: Stack(
         children: [
-          // Light gradient background
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  vibrantOrange.withOpacity(0.05),
-                  deepPurple.withOpacity(0.08),
-                  darkPurple.withOpacity(0.1),
-                  veryDarkPurple.withOpacity(0.05),
+                  vibrantOrange.withValues(alpha: 0.05),
+                  deepPurple.withValues(alpha: 0.08),
+                  darkPurple.withValues(alpha: 0.1),
+                  veryDarkPurple.withValues(alpha: 0.05),
                 ],
               ),
             ),
           ),
-          // Back button
-          ModernBackButton(
-            topOffset: 8,
-            onPressed: () => Navigator.pop(context),
-          ),
-          // Step indicator (Step 1)
-          const Positioned(
-            top: 16,
-            left: 0,
-            right: 0,
-            child: StepIndicator(currentStep: 1),
-          ),
-          // Main content
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 80,
-                bottom: 80,
-                left: isDesktop ? 32 : 16,
-                right: isDesktop ? 32 : 16,
-              ),
-              child: Container(
-                constraints: BoxConstraints(maxWidth: isDesktop ? 1200 : 500),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Left side - Image slider (desktop only)
-                    if (isDesktop) ...[
-                      Expanded(
-                        flex: 4,
-                        child: FadeTransition(
-                          opacity: _fadeAnimation,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(-0.1, 0),
-                              end: Offset.zero,
-                            ).animate(CurvedAnimation(
-                              parent: _animationController,
-                              curve: Curves.easeOut,
-                            )),
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 32),
-                              height: 550,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(30),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: deepPurple.withOpacity(0.15),
-                                    blurRadius: 25,
-                                    offset: const Offset(0, 10),
-                                  ),
-                                ],
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(30),
-                                child: Stack(
-                                  children: [
-                                    PageView.builder(
-                                      controller: _pageController,
-                                      itemCount: _sliderImages.length,
-                                      onPageChanged: (index) {
-                                        setState(() => _currentPage = index);
-                                      },
-                                      itemBuilder: (context, index) {
-                                        return Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            Image.network(
-                                              _sliderImages[index],
-                                              fit: BoxFit.cover,
-                                              loadingBuilder: (context, child, loadingProgress) {
-                                                if (loadingProgress == null) return child;
-                                                return Container(
-                                                  color: Colors.grey[300],
-                                                  child: const Center(
-                                                    child: CircularProgressIndicator(),
-                                                  ),
-                                                );
-                                              },
-                                              errorBuilder: (context, error, stackTrace) {
-                                                return Container(
-                                                  color: deepPurple.withOpacity(0.2),
-                                                  child: Center(
-                                                    child: Icon(
-                                                      Icons.broken_image,
-                                                      color: deepPurple,
-                                                      size: 50,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            Container(
-                                              decoration: BoxDecoration(
-                                                gradient: LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [
-                                                    Colors.transparent,
-                                                    veryDarkPurple.withOpacity(0.6),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        );
-                                      },
-                                    ),
-                                    Positioned(
-                                      bottom: 30,
-                                      left: 0,
-                                      right: 0,
-                                      child: Column(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 20,
-                                              vertical: 12,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: veryDarkPurple.withOpacity(0.7),
-                                              borderRadius: BorderRadius.circular(30),
-                                            ),
-                                            child: Text(
-                                              _sliderCaptions[_currentPage],
-                                              style: GoogleFonts.poppins(
-                                                color: Colors.white,
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 12),
-                                          Row(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: List.generate(
-                                              _sliderImages.length,
-                                              (index) => Container(
-                                                width: 8,
-                                                height: 8,
-                                                margin: const EdgeInsets.symmetric(horizontal: 4),
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: _currentPage == index
-                                                      ? vibrantOrange
-                                                      : Colors.white.withOpacity(0.5),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+          const Positioned.fill(child: AppTextureOverlay()),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 68,
+                  child: Stack(
+                    children: [
+                      if (!isMobile)
+                        Positioned(
+                          top: 8,
+                          left: 16,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: _isLoading
+                                  ? null
+                                  : () => Navigator.pop(context),
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: Icon(
+                                  Icons.first_page_rounded,
+                                  color: _isLoading
+                                      ? deepPurple.withValues(alpha: 0.35)
+                                      : deepPurple,
+                                  size: 28,
                                 ),
                               ),
                             ),
                           ),
                         ),
+                      const Align(
+                        alignment: Alignment.topCenter,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: StepIndicator(currentStep: 1),
+                        ),
                       ),
-                      const SizedBox(width: 32),
                     ],
-                    // Right side - Registration form
-                    Expanded(
-                      flex: isDesktop ? 6 : 1,
-                      child: FadeTransition(
-                        opacity: _fadeAnimation,
-                        child: SlideTransition(
-                          position: _slideAnimation,
-                          child: Container(
-                            padding: EdgeInsets.all(isDesktop ? 40 : 24),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.8),
-                              borderRadius: BorderRadius.circular(30),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black12,
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 5),
+                  ),
+                ),
+                const OnboardingHeaderLine(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      isDesktop ? 32 : 16,
+                      16,
+                      isDesktop ? 32 : 16,
+                      80,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: showPromoPanel ? 1200 : 500,
+                        ),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (showPromoPanel) ...[
+                                Expanded(
+                                  flex: isTablet ? 5 : 4,
+                                  child: _buildPromoPanel(isTablet: isTablet),
                                 ),
+                                SizedBox(width: isTablet ? 20 : 32),
                               ],
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // Logo & app name
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [vibrantOrange, deepPurple],
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        Icons.point_of_sale_rounded,
-                                        color: Colors.white,
-                                        size: 30,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      AppConstants.appName,
-                                      style: GoogleFonts.pacifico(
-                                        fontSize: 28,
-                                        color: deepPurple,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 20),
-                                Text(
-                                  'Create your account',
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w600,
-                                    color: darkPurple,
-                                  ),
-                                ),
-                                const SizedBox(height: 30),
-                                Form(
-                                  key: _formKey,
-                                  child: Column(
-                                    children: [
-                                      // Email
-                                      TextFormField(
-                                        controller: _emailController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Email',
-                                          labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                          prefixIcon: Icon(Icons.email_outlined, color: vibrantOrange),
-                                          filled: true,
-                                          fillColor: Colors.white,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                          ),
-                                        ),
-                                        validator: (value) {
-                                          if (value == null || value.isEmpty) return AppConstants.emailRequired;
-                                          if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(value)) {
-                                            return AppConstants.validEmailRequired;
-                                          }
-                                          return null;
-                                        },
-                                      ),
-                                      const SizedBox(height: 16),
-                                      // Password
-                                      TextFormField(
-                                        controller: _passwordController,
-                                        obscureText: _obscurePassword,
-                                        decoration: InputDecoration(
-                                          labelText: 'Password',
-                                          labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                          prefixIcon: Icon(Icons.lock_outline, color: vibrantOrange),
-                                          suffixIcon: IconButton(
-                                            icon: Icon(
-                                              _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                                              color: deepPurple,
-                                            ),
-                                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                                          ),
-                                          filled: true,
-                                          fillColor: Colors.white,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                          ),
-                                        ),
-                                        validator: (value) {
-                                          if (value == null || value.isEmpty) return AppConstants.passwordRequired;
-                                          if (value.length < 6) return AppConstants.passwordLength;
-                                          return null;
-                                        },
-                                      ),
-                                      const SizedBox(height: 16),
-                                      // Confirm Password
-                                      TextFormField(
-                                        controller: _confirmPasswordController,
-                                        obscureText: _obscureConfirmPassword,
-                                        decoration: InputDecoration(
-                                          labelText: 'Confirm Password',
-                                          labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
-                                          prefixIcon: Icon(Icons.lock_outline, color: vibrantOrange),
-                                          suffixIcon: IconButton(
-                                            icon: Icon(
-                                              _obscureConfirmPassword ? Icons.visibility_off : Icons.visibility,
-                                              color: deepPurple,
-                                            ),
-                                            onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
-                                          ),
-                                          filled: true,
-                                          fillColor: Colors.white,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(15),
-                                            borderSide: BorderSide(color: vibrantOrange, width: 2),
-                                          ),
-                                        ),
-                                        validator: (value) {
-                                          if (value == null || value.isEmpty) return 'Please confirm your password';
-                                          if (value != _passwordController.text) return 'Passwords do not match';
-                                          return null;
-                                        },
-                                      ),
-                                      const SizedBox(height: 30),
-                                      // Register button
-                                      SizedBox(
-                                        width: double.infinity,
-                                        height: 50,
-                                        child: ElevatedButton(
-                                          onPressed: _isLoading ? null : _register,
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: vibrantOrange,
-                                            foregroundColor: Colors.white,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(25),
-                                            ),
-                                            elevation: 3,
-                                          ),
-                                          child: _isLoading
-                                              ? const CircularProgressIndicator(color: Colors.white)
-                                              : Text(
-                                                  'Sign Up',
-                                                  style: GoogleFonts.poppins(
-                                                    fontSize: 16,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 20),
-                                // Login link
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      "Already have an account? ",
-                                      style: TextStyle(color: Colors.grey[600]),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () => Navigator.pop(context),
-                                      child: Text(
-                                        'Login',
-                                        style: GoogleFonts.poppins(
-                                          color: vibrantOrange,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                              Expanded(
+                                flex: showPromoPanel ? (isTablet ? 5 : 6) : 1,
+                                child: _buildRegisterForm(isDesktop, isMobile),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ],

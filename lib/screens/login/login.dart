@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mutengesi/screens/login/login_widgets.dart';
 import 'package:mutengesi/screens/test/test.dart';
 import 'package:mutengesi/widgets/auth_footer.dart';
+import 'package:mutengesi/widgets/app_texture_overlay.dart';
 import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import 'package:mutengesi/screens/auth/register_screen.dart';
@@ -24,6 +25,21 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
   bool _obscurePassword = true;
   bool _authInProgress = false;
   bool _isLoading = false;
+
+  void _normalizeEmailInput() {
+    final normalized = _emailController.text.toLowerCase().replaceAll(
+      RegExp(r'\s+'),
+      '',
+    );
+    if (_emailController.text == normalized) {
+      return;
+    }
+    _emailController.value = _emailController.value.copyWith(
+      text: normalized,
+      selection: TextSelection.collapsed(offset: normalized.length),
+      composing: TextRange.empty,
+    );
+  }
 
   Future<void> _authenticateWithBiometrics() async {
     await _widgetsMethods.authenticateWithBiometrics(
@@ -72,15 +88,18 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              vibrantOrange.withOpacity(0.1),
-              deepPurple.withOpacity(0.15),
-              darkPurple.withOpacity(0.2),
-              veryDarkPurple.withOpacity(0.1),
+              vibrantOrange.withValues(alpha: 0.1),
+              deepPurple.withValues(alpha: 0.15),
+              darkPurple.withValues(alpha: 0.2),
+              veryDarkPurple.withValues(alpha: 0.1),
             ],
           ),
         ),
-        child: Column(
+        child: Stack(
           children: [
+            const Positioned.fill(child: AppTextureOverlay()),
+            Column(
+              children: [
             // Top Header Section - Only show for Web/Tablet
             if (!isMobile)
               Padding(
@@ -145,7 +164,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: kBlack.withOpacity(0.12),
+                                    color: kBlack.withValues(alpha: 0.12),
                                     blurRadius: 8,
                                     offset: const Offset(0, 4),
                                   ),
@@ -156,7 +175,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: veryDarkPurple.withOpacity(0.4),
+                                  color: veryDarkPurple.withValues(alpha: 0.4),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Column(
@@ -185,8 +204,8 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                         fontWeight: FontWeight.bold,
                                         shadows: [
                                           Shadow(
-                                            color: veryDarkPurple.withOpacity(
-                                              0.8,
+                                            color: veryDarkPurple.withValues(
+                                              alpha: 0.8,
                                             ),
                                             blurRadius: 6,
                                             offset: const Offset(0, 2),
@@ -228,6 +247,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                         // Email field with validation
                         TextFormField(
                           controller: _emailController,
+                          onChanged: (_) => _normalizeEmailInput(),
                           decoration: InputDecoration(
                             labelText: 'Email',
                             prefixIcon: Icon(
@@ -258,10 +278,16 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                           ),
                           keyboardType: TextInputType.emailAddress,
                           validator: (value) {
-                            if (value == null || value.isEmpty) {
+                            final text =
+                                value?.trim().toLowerCase().replaceAll(
+                                  RegExp(r'\s+'),
+                                  '',
+                                ) ??
+                                '';
+                            if (text.isEmpty) {
                               return AppConstants.emailRequired;
                             }
-                            if (!_widgetsMethods.isValidEmail(value)) {
+                            if (!_widgetsMethods.isValidEmail(text)) {
                               return AppConstants.validEmailRequired;
                             }
                             return null;
@@ -345,7 +371,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                             ),
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             elevation: 3,
-                            shadowColor: vibrantOrange.withOpacity(0.5),
+                            shadowColor: vibrantOrange.withValues(alpha: 0.5),
                           ),
                           child: _isLoading
                               ? SizedBox(
@@ -393,7 +419,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   side: BorderSide(
-                                    color: deepPurple.withOpacity(0.5),
+                                    color: deepPurple.withValues(alpha: 0.5),
                                   ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
@@ -453,7 +479,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   side: BorderSide(
-                                    color: deepPurple.withOpacity(0.5),
+                                    color: deepPurple.withValues(alpha: 0.5),
                                   ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
@@ -503,7 +529,9 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
               ),
             ),
 
-            const AuthFooter(),
+                const AuthFooter(),
+              ],
+            ),
           ],
         ),
       ),

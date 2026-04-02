@@ -4,8 +4,13 @@ import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
 import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
+import 'personal_details_screen.dart';
+import 'business_details_screen.dart';
+import 'branch_details_screen.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/app_texture_overlay.dart';
 import '../../widgets/modern_back_button.dart';
+import '../../widgets/onboarding_header_line.dart';
 import '../../widgets/step_indicator.dart';
 import '../home_screen.dart';
 
@@ -75,23 +80,11 @@ class _ReviewScreenState extends State<ReviewScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
-      final data = await AuthStorage.mergeOnboardingDrafts(
-        email: widget.email,
-        onboardingData: result['data'] as Map<String, dynamic>?,
-      );
-      if (!mounted) return;
+      final data = result['data'] as Map<String, dynamic>? ?? <String, dynamic>{};
       setState(() {
-        _personalData =
-            widget.personalDataForSave ??
-            data['personal_data'] as Map<String, dynamic>?;
-        _businessData =
-            _mergeMaps(
-              data['business_data'] as Map<String, dynamic>?,
-              widget.businessDataForSave,
-            );
-        _branchesData =
-            widget.branchesDataForSave ??
-            data['branches_data'] as List<dynamic>?;
+        _personalData = data['personal_data'] as Map<String, dynamic>?;
+        _businessData = data['business_data'] as Map<String, dynamic>?;
+        _branchesData = data['branches_data'] as List<dynamic>?;
         _isFetching   = false;
       });
       _animationController.forward();
@@ -146,16 +139,8 @@ class _ReviewScreenState extends State<ReviewScreen>
     }
   }
 
-  Map<String, dynamic>? _mergeMaps(
-    Map<String, dynamic>? base,
-    Map<String, dynamic>? override,
-  ) {
-    if (base == null && override == null) return null;
-    return {...?base, ...?override};
-  }
-
   List<Map<String, dynamic>> _normalizedBranchesForSave() {
-    final source = widget.branchesDataForSave ?? _branchesData ?? [];
+    final source = _branchesData ?? [];
     return source
         .whereType<Map>()
         .map((branch) => Map<String, dynamic>.from(branch))
@@ -168,6 +153,7 @@ class _ReviewScreenState extends State<ReviewScreen>
     required IconData icon,
     required String title,
     required List<_SummaryRow> rows,
+    VoidCallback? onEdit,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -203,14 +189,26 @@ class _ReviewScreenState extends State<ReviewScreen>
               children: [
                 Icon(icon, color: vibrantOrange, size: 20),
                 const SizedBox(width: 10),
-                Text(
-                  title,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: deepPurple,
+                Expanded(
+                  child: Text(
+                    title,
+                    style: GoogleFonts.poppins(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: deepPurple,
+                    ),
                   ),
                 ),
+                if (onEdit != null)
+                  IconButton(
+                    tooltip: 'Edit $title',
+                    onPressed: onEdit,
+                    icon: Icon(
+                      Icons.edit_outlined,
+                      color: deepPurple,
+                      size: 20,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -267,11 +265,12 @@ class _ReviewScreenState extends State<ReviewScreen>
     return _sectionCard(
       icon: Icons.person_outline,
       title: 'Personal Details',
+      onEdit: _goToPersonalDetails,
       rows: [
         _SummaryRow('First Name', d['first_name']),
         _SummaryRow('Last Name',  d['last_name']),
         _SummaryRow('Email',      widget.email),
-        _SummaryRow('Phone',      d['phone1']),
+        _SummaryRow('Phone 1',    d['phone1']),
         _SummaryRow('Phone 2',    d['phone2']),
       ],
     );
@@ -282,6 +281,7 @@ class _ReviewScreenState extends State<ReviewScreen>
     return _sectionCard(
       icon: Icons.business_center_outlined,
       title: 'Business Details',
+      onEdit: _goToBusinessDetails,
       rows: [
         _SummaryRow('Business Name', d['business_name'] ?? d['name']),
         _SummaryRow('Email', d['email']),
@@ -298,6 +298,7 @@ class _ReviewScreenState extends State<ReviewScreen>
       return _sectionCard(
         icon: Icons.account_tree_outlined,
         title: 'Branch Details',
+        onEdit: _goToBranchDetails,
         rows: [_SummaryRow('Branch', 'No branch data found')],
       );
     }
@@ -305,14 +306,64 @@ class _ReviewScreenState extends State<ReviewScreen>
     return _sectionCard(
       icon: Icons.account_tree_outlined,
       title: 'Branch Details',
+      onEdit: _goToBranchDetails,
       rows: [
-        _SummaryRow('Branch Name', d['name']),
+        _SummaryRow('Branch Name', d['branch_name'] ?? d['name']),
+        _SummaryRow('Branch Type', d['branch_type']),
+        _SummaryRow('Employees', '${d['number_of_employees'] ?? ''}'),
         _SummaryRow('Address',     d['address']),
         _SummaryRow('City',        d['city']),
+        _SummaryRow('Suburb',      d['suburb']),
         _SummaryRow('Country',     d['country']),
-        _SummaryRow('Phone',       d['phone']),
-        _SummaryRow('Email',       d['email']),
+        _SummaryRow('Phone',       d['phone_number'] ?? d['phone']),
+        _SummaryRow('Email',       d['email_address'] ?? d['email']),
       ],
+    );
+  }
+
+  void _goToPersonalDetails() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PersonalDetailsScreen(
+          email: widget.email,
+          initialData: _personalData,
+          maxEnabledStep: widget.maxEnabledStep,
+          businessDataForSave: _businessData,
+          branchesDataForSave: _normalizedBranchesForSave(),
+        ),
+      ),
+    );
+  }
+
+  void _goToBusinessDetails() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BusinessDetailsScreen(
+          email: widget.email,
+          initialData: _businessData,
+          maxEnabledStep: widget.maxEnabledStep,
+          branchesDataForSave: _normalizedBranchesForSave(),
+        ),
+      ),
+    );
+  }
+
+  void _goToBranchDetails() {
+    final branches = _normalizedBranchesForSave();
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BranchDetailsScreen(
+          email: widget.email,
+          businessReference:
+              _businessData?['business_reference']?.toString(),
+          initialData: branches.isNotEmpty ? branches.first : null,
+          businessDataForSave: _businessData,
+          maxEnabledStep: widget.maxEnabledStep,
+        ),
+      ),
     );
   }
 
@@ -342,27 +393,53 @@ class _ReviewScreenState extends State<ReviewScreen>
               ),
             ),
           ),
+          const Positioned.fill(child: AppTextureOverlay()),
 
-          // Back button
-          ModernBackButton(
-            topOffset: 8,
-            onPressed: () => Navigator.pop(context),
-          ),
-
-          // Main scrollable content
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: MediaQuery.of(context).padding.top + 80,
-                bottom: 80,
-                left: isDesktop ? 32 : 16,
-                right: isDesktop ? 32 : 16,
-              ),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 68,
+                  child: Stack(
+                    children: [
+                      ModernBackButton(
+                        topOffset: 0,
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                      Positioned(
+                        top: 8,
+                        left: 0,
+                        right: 0,
+                        child: StepIndicator(
+                          currentStep: 6,
+                          email: widget.email,
+                          allowNavigation: true,
+                          maxEnabledStep: widget.maxEnabledStep,
+                          personalDataOverride: widget.personalDataForSave,
+                          businessDataOverride: widget.businessDataForSave,
+                          branchesDataOverride: widget.branchesDataForSave,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const OnboardingHeaderLine(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      isDesktop ? 32 : 16,
+                      16,
+                      isDesktop ? 32 : 16,
+                      80,
+                    ),
+                    child: Center(
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
 
                     // ── Page header ──────────────────────────────────────
                     Container(
@@ -514,24 +591,13 @@ class _ReviewScreenState extends State<ReviewScreen>
                         ),
                       ),
                     ],
-                  ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-          // Step indicator
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
-            left: 0,
-            right: 0,
-            child: StepIndicator(
-              currentStep: 6,
-              email: widget.email,
-              allowNavigation: true,
-              maxEnabledStep: widget.maxEnabledStep,
-              personalDataOverride: widget.personalDataForSave,
-              businessDataOverride: widget.businessDataForSave,
-              branchesDataOverride: widget.branchesDataForSave,
+              ],
             ),
           ),
         ],

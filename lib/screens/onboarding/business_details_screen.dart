@@ -2,16 +2,20 @@ import 'dart:math' as math;
 
 import 'package:country_picker/country_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../constants/colors.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
-import '../../services/auth_storage.dart';
 import '../../widgets/auth_footer.dart';
+import '../../widgets/app_texture_overlay.dart';
 import '../../widgets/country_flag_image.dart';
-import '../../widgets/modern_back_button.dart';
+import '../../widgets/onboarding_card_back_button.dart';
+import '../../widgets/onboarding_header_line.dart';
 import '../../widgets/step_indicator.dart';
+import '../../utils/local_phone_input_formatter.dart';
+import '../../utils/website_utils.dart';
 import 'branch_details_screen.dart';
 
 class BusinessDetailsScreen extends StatefulWidget {
@@ -35,10 +39,19 @@ class BusinessDetailsScreen extends StatefulWidget {
 class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
     with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
+  final _businessNameKey = GlobalKey();
+  final _emailKey = GlobalKey();
+  final _phoneKey = GlobalKey();
+  final _websiteKey = GlobalKey();
+  final _countryKey = GlobalKey();
   final _businessNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _websiteController = TextEditingController();
+  final _businessNameFocusNode = FocusNode();
+  final _emailFocusNode = FocusNode();
+  final _phoneFocusNode = FocusNode();
+  final _websiteFocusNode = FocusNode();
 
   late Country _selectedBusinessCountry;
   late Country _selectedPhoneCountry;
@@ -54,7 +67,8 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
     super.initState();
 
     final allCountries = CountryService().getAll();
-    final defaultCountry = CountryService().findByCode('ZW') ?? allCountries.first;
+    final defaultCountry =
+        CountryService().findByCode('ZW') ?? allCountries.first;
     _selectedBusinessCountry = defaultCountry;
     _selectedPhoneCountry = defaultCountry;
 
@@ -81,6 +95,13 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
       }
     }
 
+    _emailController.addListener(() {
+      _normalizeController(_emailController, _normalizeEmailValue);
+    });
+    _websiteController.addListener(() {
+      _normalizeController(_websiteController, _normalizeWebsiteValue);
+    });
+
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
@@ -90,19 +111,200 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
     );
     _slideAnimation =
         Tween<Offset>(begin: const Offset(0, 0.1), end: Offset.zero).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
+          CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
+        );
     _animationController.forward();
   }
 
   @override
   void dispose() {
+    _businessNameFocusNode.dispose();
+    _emailFocusNode.dispose();
+    _phoneFocusNode.dispose();
+    _websiteFocusNode.dispose();
     _businessNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _websiteController.dispose();
     _animationController.dispose();
     super.dispose();
+  }
+
+  Future<void> _scrollToField(
+    GlobalKey key, {
+    FocusNode? focusNode,
+  }) async {
+    focusNode?.requestFocus();
+    await Future.delayed(const Duration(milliseconds: 50));
+    final context = key.currentContext;
+    if (context != null) {
+      await Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        alignment: 0.2,
+      );
+    }
+  }
+
+  Future<void> _focusFirstInvalidField() async {
+    final businessName = _businessNameController.text.trim();
+    if (businessName.isEmpty) {
+      await _scrollToField(
+        _businessNameKey,
+        focusNode: _businessNameFocusNode,
+      );
+      return;
+    }
+
+    final email = _normalizeEmailValue(_emailController.text.trim());
+    if (email.isNotEmpty &&
+        !RegExp(r'^[^@]+@[^@]+\.[^@]+$').hasMatch(email)) {
+      await _scrollToField(_emailKey, focusNode: _emailFocusNode);
+      return;
+    }
+
+    final phone = _phoneController.text.trim();
+    if (phone.isNotEmpty &&
+        (!RegExp(r'^[0-9]+$').hasMatch(phone) ||
+            phone.startsWith('0') ||
+            phone.length < 7 ||
+            phone.length > 12)) {
+      await _scrollToField(_phoneKey, focusNode: _phoneFocusNode);
+      return;
+    }
+
+    final websiteError = _validateWebsite(_websiteController.text);
+    if (websiteError != null) {
+      await _scrollToField(_websiteKey, focusNode: _websiteFocusNode);
+      return;
+    }
+
+    await _scrollToField(_countryKey);
+  }
+
+  void _normalizeController(
+    TextEditingController controller,
+    String Function(String value) transform,
+  ) {
+    final updated = transform(controller.text);
+    if (updated == controller.text) {
+      return;
+    }
+    controller.value = controller.value.copyWith(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+      composing: TextRange.empty,
+    );
+  }
+
+  String _normalizeEmailValue(String value) {
+    return value.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+  }
+
+  String _normalizeWebsiteValue(String value) {
+    return normalizeWebsiteValue(value);
+  }
+
+  String? _validateEmail(String? value) {
+    final text = _normalizeEmailValue(value ?? '');
+    if (text.isEmpty) return null;
+    if (!RegExp(r'^[^@]+@[^@]+\.[^@]+$').hasMatch(text)) {
+      return 'Enter a valid email';
+    }
+    return null;
+  }
+
+  String? _validateWebsite(String? value) {
+    final text = _normalizeWebsiteValue(value ?? '');
+    if (text.isEmpty) return null;
+    if (!isValidWebsiteValue(text)) {
+      return 'Enter a valid website';
+    }
+    return null;
+  }
+
+  void _showBusinessInfoSheet() {
+    showDialog<void>(
+      context: context,
+      builder: (context) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 420),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 28,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: vibrantOrange.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.info_outline,
+                        color: vibrantOrange,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Business vs Branch',
+                        style: GoogleFonts.poppins(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: deepPurple,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
+                      color: Colors.grey.shade500,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Business = the main company. Branch = one location under it.',
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Example: Mutengesi Traders is the business. Harare CBD Shop is a branch.',
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   String? _pickString(Map<String, dynamic> data, List<String> keys) {
@@ -139,8 +341,9 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
 
   void _updateFullPhoneNumber() {
     final local = _phoneController.text.trim();
-    _fullPhoneNumber =
-        local.isEmpty ? null : '+${_selectedPhoneCountry.phoneCode}$local';
+    _fullPhoneNumber = local.isEmpty
+        ? null
+        : '+${_selectedPhoneCountry.phoneCode}$local';
   }
 
   Future<Country?> _showCountryPickerSheet({
@@ -180,7 +383,7 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.14),
+                          color: Colors.black.withValues(alpha: 0.14),
                           blurRadius: 24,
                           offset: const Offset(0, 10),
                         ),
@@ -207,8 +410,12 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
                             onChanged: (value) {
                               final query = value.trim().toLowerCase();
                               setModalState(() {
-                                filteredCountries = allCountries.where((country) {
-                                  return country.name.toLowerCase().contains(query) ||
+                                filteredCountries = allCountries.where((
+                                  country,
+                                ) {
+                                  return country.name.toLowerCase().contains(
+                                        query,
+                                      ) ||
                                       (showPhoneCode &&
                                           country.phoneCode.contains(query));
                                 }).toList();
@@ -227,13 +434,15 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
                               ),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade300),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                ),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade300),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                ),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -265,16 +474,19 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
                                 },
                                 child: Container(
                                   height: 38,
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: isSelected
-                                        ? vibrantOrange.withOpacity(0.08)
+                                        ? vibrantOrange.withValues(alpha: 0.08)
                                         : Colors.white,
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
                                       color: isSelected
-                                          ? vibrantOrange.withOpacity(0.28)
+                                          ? vibrantOrange.withValues(
+                                              alpha: 0.28,
+                                            )
                                           : Colors.grey.shade200,
                                     ),
                                   ),
@@ -327,16 +539,22 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
   }
 
   Widget _buildTextField({
+    GlobalKey? fieldKey,
     required TextEditingController controller,
+    FocusNode? focusNode,
     required String label,
     required IconData icon,
     TextInputType keyboardType = TextInputType.text,
     String? hint,
     String? Function(String?)? validator,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return TextFormField(
+      key: fieldKey,
       controller: controller,
+      focusNode: focusNode,
       keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
       style: GoogleFonts.poppins(
         fontSize: 14,
         fontWeight: FontWeight.w500,
@@ -344,7 +562,7 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
       ),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
         hintText: hint,
         hintStyle: GoogleFonts.poppins(
           color: Colors.grey.shade400,
@@ -379,7 +597,9 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
   }
 
   Widget _buildCountrySelector() {
-    return InkWell(
+    return Container(
+      key: _countryKey,
+      child: InkWell(
       onTap: () async {
         final selected = await _showCountryPickerSheet(
           current: _selectedBusinessCountry,
@@ -420,12 +640,16 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
           ],
         ),
       ),
+      ),
     );
   }
 
   Widget _buildPhoneField() {
     return TextFormField(
+      key: _phoneKey,
       controller: _phoneController,
+      focusNode: _phoneFocusNode,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
       keyboardType: const TextInputType.numberWithOptions(decimal: false),
       style: GoogleFonts.poppins(
         fontSize: 14,
@@ -434,7 +658,7 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
       ),
       decoration: InputDecoration(
         labelText: 'Phone',
-        labelStyle: TextStyle(color: deepPurple.withOpacity(0.7)),
+        labelStyle: TextStyle(color: deepPurple.withValues(alpha: 0.7)),
         hintText: '771234567',
         hintStyle: GoogleFonts.poppins(
           color: Colors.grey.shade400,
@@ -519,15 +743,23 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
         final text = value?.trim() ?? '';
         if (text.isEmpty) return null;
         if (!RegExp(r'^[0-9]+$').hasMatch(text)) return 'Only digits allowed';
-        if (text.length < 7) return 'Enter a valid phone number';
+        if (text.startsWith('0')) return 'Phone number cannot start with 0';
+        if (text.length < 7) return 'Phone number must be at least 7 digits';
+        if (text.length > 12) return 'Phone number can be at most 12 digits';
         return null;
       },
+      inputFormatters: [
+        const LocalPhoneInputFormatter(maxLength: 12),
+      ],
       onChanged: (_) => _updateFullPhoneNumber(),
     );
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      await _focusFirstInvalidField();
+      return;
+    }
 
     _updateFullPhoneNumber();
     setState(() => _isLoading = true);
@@ -535,12 +767,13 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
     final result = await AuthService().saveBusinessDetails(
       businessName: _businessNameController.text.trim(),
       ownerEmail: widget.email,
-      email:
-          _emailController.text.trim().isEmpty ? null : _emailController.text.trim(),
+      email: _emailController.text.trim().isEmpty
+          ? null
+          : _normalizeEmailValue(_emailController.text.trim()),
       phone: _fullPhoneNumber,
       website: _websiteController.text.trim().isEmpty
           ? null
-          : _websiteController.text.trim(),
+          : _normalizeWebsiteValue(_websiteController.text.trim()),
       country: _selectedBusinessCountry.name,
     );
 
@@ -548,25 +781,17 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
-      final businessReference = _pickString(
-        result['data'] as Map<String, dynamic>? ?? {},
-        ['business_reference', 'reference', 'businessReference'],
-      );
-
       final businessForSave = <String, dynamic>{
-        'business_name': _businessNameController.text.trim(),
         'name': _businessNameController.text.trim(),
+        'business_name': _businessNameController.text.trim(),
         'owner_email': widget.email,
         'country': _selectedBusinessCountry.name,
         if (_emailController.text.trim().isNotEmpty)
-          'email': _emailController.text.trim(),
+          'email': _normalizeEmailValue(_emailController.text.trim()),
         if (_fullPhoneNumber != null) 'phone': _fullPhoneNumber,
         if (_websiteController.text.trim().isNotEmpty)
-          'website': _websiteController.text.trim(),
-        if (businessReference != null) 'business_reference': businessReference,
+          'website': _normalizeWebsiteValue(_websiteController.text.trim()),
       };
-
-      await AuthStorage.saveBusinessDraft(widget.email, businessForSave);
       if (!mounted) return;
 
       Navigator.pushReplacement(
@@ -574,7 +799,6 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
         MaterialPageRoute(
           builder: (_) => BranchDetailsScreen(
             email: widget.email,
-            businessReference: businessReference,
             initialData: widget.branchesDataForSave?.isNotEmpty == true
                 ? widget.branchesDataForSave!.first
                 : null,
@@ -609,191 +833,253 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  vibrantOrange.withOpacity(0.05),
-                  deepPurple.withOpacity(0.08),
-                  darkPurple.withOpacity(0.1),
-                  veryDarkPurple.withOpacity(0.05),
+                  vibrantOrange.withValues(alpha: 0.05),
+                  deepPurple.withValues(alpha: 0.08),
+                  darkPurple.withValues(alpha: 0.1),
+                  veryDarkPurple.withValues(alpha: 0.05),
                 ],
               ),
             ),
           ),
-          ModernBackButton(
-            topOffset: 8,
-            onPressed: () => Navigator.pop(context),
-          ),
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: MediaQuery.of(context).padding.top + 80,
-                bottom: 80,
-                left: isDesktop ? 32 : 16,
-                right: isDesktop ? 32 : 16,
-              ),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 500),
-                child: FadeTransition(
-                  opacity: _fadeAnimation,
-                  child: SlideTransition(
-                    position: _slideAnimation,
-                    child: Container(
-                      padding: EdgeInsets.all(isDesktop ? 40 : 24),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.85),
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 20,
-                            offset: Offset(0, 5),
-                          ),
-                        ],
+          const Positioned.fill(child: AppTextureOverlay()),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 68,
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        top: 8,
+                        left: 0,
+                        right: 0,
+                        child: StepIndicator(
+                          currentStep: 4,
+                          email: widget.email,
+                          allowNavigation: true,
+                          maxEnabledStep: widget.maxEnabledStep,
+                          businessDataOverride: widget.initialData,
+                          branchesDataOverride: widget.branchesDataForSave,
+                        ),
                       ),
-                      child: Form(
-                        key: _formKey,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Center(
-                              child: Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [vibrantOrange, deepPurple],
+                    ],
+                  ),
+                ),
+                const OnboardingHeaderLine(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      isDesktop ? 32 : 16,
+                      16,
+                      isDesktop ? 32 : 16,
+                      80,
+                    ),
+                    child: Center(
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 500),
+                        child: FadeTransition(
+                          opacity: _fadeAnimation,
+                          child: SlideTransition(
+                            position: _slideAnimation,
+                            child: Container(
+                              padding: EdgeInsets.fromLTRB(
+                                isDesktop ? 40 : 24,
+                                isDesktop ? 22 : 16,
+                                isDesktop ? 40 : 24,
+                                isDesktop ? 40 : 24,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(30),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Colors.black12,
+                                    blurRadius: 20,
+                                    offset: Offset(0, 5),
                                   ),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.business_center,
-                                  color: Colors.white,
-                                  size: 40,
-                                ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(height: 20),
-                            Center(
-                              child: Text(
-                                'Business Details',
-                                style: GoogleFonts.pacifico(
-                                  fontSize: 28,
-                                  color: deepPurple,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Center(
-                              child: Text(
-                                'Add the main details for your company',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 15,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 30),
-                            _buildTextField(
-                              controller: _businessNameController,
-                              label: 'Business Name',
-                              icon: Icons.business,
-                              hint: 'e.g. Mutengesi Traders',
-                              validator: (value) {
-                                if (value == null || value.trim().isEmpty) {
-                                  return 'Business name is required';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 16),
-                            _buildTextField(
-                              controller: _emailController,
-                              label: 'Business Email',
-                              icon: Icons.email_outlined,
-                              keyboardType: TextInputType.emailAddress,
-                              hint: 'contact@business.com',
-                              validator: (value) {
-                                final text = value?.trim() ?? '';
-                                if (text.isEmpty) return null;
-                                if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(text)) {
-                                  return 'Enter a valid email';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 16),
-                            _buildPhoneField(),
-                            const SizedBox(height: 16),
-                            _buildTextField(
-                              controller: _websiteController,
-                              label: 'Website',
-                              icon: Icons.language_outlined,
-                              keyboardType: TextInputType.url,
-                              hint: 'https://example.com',
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Country',
-                              style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: deepPurple.withOpacity(0.75),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            _buildCountrySelector(),
-                            const SizedBox(height: 32),
-                            SizedBox(
-                              width: double.infinity,
-                              height: 52,
-                              child: ElevatedButton(
-                                onPressed: _isLoading ? null : _submit,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: vibrantOrange,
-                                  foregroundColor: Colors.white,
-                                  disabledBackgroundColor:
-                                      vibrantOrange.withOpacity(0.5),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(26),
-                                  ),
-                                  elevation: 3,
-                                ),
-                                child: _isLoading
-                                    ? const SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: CircularProgressIndicator(
-                                          color: Colors.white,
-                                          strokeWidth: 2.5,
-                                        ),
-                                      )
-                                    : Text(
-                                        'Continue',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
+                              child: Form(
+                                key: _formKey,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: 72,
+                                      child: Stack(
+                                        alignment: Alignment.topCenter,
+                                        children: [
+                                          Align(
+                                            alignment: Alignment.topCenter,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(12),
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    vibrantOrange,
+                                                    deepPurple,
+                                                  ],
+                                                ),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                Icons.business_center,
+                                                color: Colors.white,
+                                                size: 28,
+                                              ),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: 0,
+                                            left: 0,
+                                            child: OnboardingCardBackButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(context),
+                                              compact: !isDesktop,
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: 0,
+                                            right: 0,
+                                            child: IconButton(
+                                              onPressed: _showBusinessInfoSheet,
+                                              tooltip: 'Business help',
+                                              icon: Icon(
+                                                Icons.info_outline,
+                                                color: deepPurple.withValues(
+                                                  alpha: 0.72,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Center(
+                                      child: Text(
+                                        'Business Details',
+                                        style: GoogleFonts.pacifico(
+                                          fontSize: 24,
+                                          color: deepPurple,
                                         ),
                                       ),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    _buildTextField(
+                                      fieldKey: _businessNameKey,
+                                      controller: _businessNameController,
+                                      focusNode: _businessNameFocusNode,
+                                      label: 'Business Name',
+                                      icon: Icons.business,
+                                      hint: 'e.g. Mutengesi Traders',
+                                      validator: (value) {
+                                        if (value == null ||
+                                            value.trim().isEmpty) {
+                                          return 'Business name is required';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                    const SizedBox(height: 16),
+                                    _buildTextField(
+                                      fieldKey: _emailKey,
+                                      controller: _emailController,
+                                      focusNode: _emailFocusNode,
+                                      label: 'Business Email',
+                                      icon: Icons.email_outlined,
+                                      keyboardType: TextInputType.emailAddress,
+                                      hint: 'contact@business.com',
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.deny(
+                                          RegExp(r'\s'),
+                                        ),
+                                      ],
+                                      validator: _validateEmail,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    _buildPhoneField(),
+                                    const SizedBox(height: 16),
+                                    _buildTextField(
+                                      fieldKey: _websiteKey,
+                                      controller: _websiteController,
+                                      focusNode: _websiteFocusNode,
+                                      label: 'Website',
+                                      icon: Icons.language_outlined,
+                                      keyboardType: TextInputType.url,
+                                      hint: 'econet.com or https://econet.com',
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.deny(
+                                          RegExp(r'\s'),
+                                        ),
+                                      ],
+                                      validator: _validateWebsite,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      'Country',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: deepPurple.withValues(
+                                          alpha: 0.75,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    _buildCountrySelector(),
+                                    const SizedBox(height: 32),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: 52,
+                                      child: ElevatedButton(
+                                        onPressed: _isLoading ? null : _submit,
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: vibrantOrange,
+                                          foregroundColor: Colors.white,
+                                          disabledBackgroundColor: vibrantOrange
+                                              .withValues(alpha: 0.5),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              26,
+                                            ),
+                                          ),
+                                          elevation: 3,
+                                        ),
+                                        child: _isLoading
+                                            ? const SizedBox(
+                                                width: 24,
+                                                height: 24,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      color: Colors.white,
+                                                      strokeWidth: 2.5,
+                                                    ),
+                                              )
+                                            : Text(
+                                                'Continue',
+                                                style: GoogleFonts.poppins(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
-            left: 0,
-            right: 0,
-            child: StepIndicator(
-              currentStep: 4,
-              email: widget.email,
-              allowNavigation: true,
-              maxEnabledStep: widget.maxEnabledStep,
-              businessDataOverride: widget.initialData,
-              branchesDataOverride: widget.branchesDataForSave,
+              ],
             ),
           ),
         ],
