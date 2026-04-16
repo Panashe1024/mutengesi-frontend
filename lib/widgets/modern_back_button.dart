@@ -44,23 +44,23 @@ class ModernBackButton extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: [
                   isMobile
-                      ? vibrantOrange.withOpacity(0.14)
-                      : Colors.white.withOpacity(0.96),
+                      ? vibrantOrange.withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.96),
                   isMobile
-                      ? Colors.white.withOpacity(0.98)
-                      : Colors.white.withOpacity(0.82),
+                      ? Colors.white.withValues(alpha: 0.98)
+                      : Colors.white.withValues(alpha: 0.82),
                 ],
               ),
               border: Border.all(
                 color: isMobile
-                    ? vibrantOrange.withOpacity(0.34)
-                    : deepPurple.withOpacity(0.12),
+                    ? vibrantOrange.withValues(alpha: 0.34)
+                    : deepPurple.withValues(alpha: 0.12),
               ),
               boxShadow: [
                 BoxShadow(
                   color: isMobile
-                      ? vibrantOrange.withOpacity(0.22)
-                      : deepPurple.withOpacity(0.08),
+                      ? vibrantOrange.withValues(alpha: 0.22)
+                      : deepPurple.withValues(alpha: 0.08),
                   blurRadius: 18,
                   offset: const Offset(0, 8),
                 ),

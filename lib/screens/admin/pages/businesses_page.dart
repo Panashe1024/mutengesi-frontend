@@ -266,8 +266,8 @@ class _BusinessesTable extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              veryDarkPurple.withOpacity(0.04),
-              deepPurple.withOpacity(0.03),
+              veryDarkPurple.withValues(alpha: 0.04),
+              deepPurple.withValues(alpha: 0.03),
               Colors.white,
             ],
           ),
@@ -276,7 +276,7 @@ class _BusinessesTable extends StatelessWidget {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: rows.length,
-          separatorBuilder: (_, __) => Divider(height: 1, color: Colors.black.withOpacity(0.06)),
+          separatorBuilder: (_, __) => Divider(height: 1, color: Colors.black.withValues(alpha: 0.06)),
           itemBuilder: (_, i) {
             final b = rows[i];
 
@@ -296,12 +296,12 @@ class _BusinessesTable extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.92),
+                        color: Colors.white.withValues(alpha: 0.92),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.black.withOpacity(0.06)),
+                        border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.06),
+                            color: Colors.black.withValues(alpha: 0.06),
                             blurRadius: 16,
                             offset: const Offset(0, 8),
                           ),
@@ -414,7 +414,7 @@ class _InfoLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: deepPurple.withOpacity(0.9)),
+        Icon(icon, size: 16, color: deepPurple.withValues(alpha: 0.9)),
         const SizedBox(width: 10),
         Expanded(
           child: Text(label, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontSize: 12)),
@@ -436,8 +436,8 @@ class _SmallPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: color.withOpacity(0.10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Row(
         children: [
@@ -468,11 +468,11 @@ class _FloatingBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: veryDarkPurple.withOpacity(0.10),
-        border: Border.all(color: veryDarkPurple.withOpacity(0.18)),
+        color: veryDarkPurple.withValues(alpha: 0.10),
+        border: Border.all(color: veryDarkPurple.withValues(alpha: 0.18)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
+            color: Colors.black.withValues(alpha: 0.08),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -506,7 +506,7 @@ class _LogoAvatar extends StatelessWidget {
 
     return CircleAvatar(
       radius: size / 2,
-      backgroundColor: deepPurple.withOpacity(0.12),
+      backgroundColor: deepPurple.withValues(alpha: 0.12),
       backgroundImage: (!forceNoLogo) ? (img ?? fallback) : null,
       child: forceNoLogo ? const Icon(Icons.image_not_supported_rounded, color: deepPurple, size: 18) : null,
     );
@@ -524,8 +524,8 @@ class _Pill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: color.withOpacity(0.10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Text(value, style: GoogleFonts.poppins(color: color, fontWeight: FontWeight.w800, fontSize: 12)),
     );
@@ -625,8 +625,8 @@ class _SummaryRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            color: deepPurple.withOpacity(0.08),
-            border: Border.all(color: deepPurple.withOpacity(0.14)),
+            color: deepPurple.withValues(alpha: 0.08),
+            border: Border.all(color: deepPurple.withValues(alpha: 0.14)),
           ),
           child: Text(
             '$filtered / $total',

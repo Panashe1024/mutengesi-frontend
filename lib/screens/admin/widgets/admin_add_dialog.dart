@@ -106,7 +106,7 @@ class _AddDialogState extends State<AddDialog> {
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                            side: BorderSide(color: deepPurple.withOpacity(0.25)),
+                            side: BorderSide(color: deepPurple.withValues(alpha: 0.25)),
                             padding: const EdgeInsets.symmetric(vertical: 14),
                           ),
                           onPressed: () => Navigator.pop(context),

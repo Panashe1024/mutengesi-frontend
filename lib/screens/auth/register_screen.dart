@@ -5,6 +5,7 @@ import '../../constants/app_constants.dart';
 import '../../services/auth_service.dart';
 import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
+import '../home_screen.dart';
 import '../onboarding/onboarding_router.dart';
 import 'otp_verification_screen.dart';
 import '../../widgets/auth_footer.dart';
@@ -21,6 +22,7 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen>
     with SingleTickerProviderStateMixin {
+  final AuthService _authService = AuthService();
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -183,7 +185,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
-    final credentialCheck = await AuthService().checkCredentials(email: email);
+    final credentialCheck = await _authService.checkCredentials(email: email);
 
     if (!mounted) return;
 
@@ -202,7 +204,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     final isValidCredentialEmail = credentialCheck['data']?['is_valid'] == true;
 
     if (!isValidCredentialEmail) {
-      final updatePasswordResult = await AuthService().updatePassword(
+      final updatePasswordResult = await _authService.updatePassword(
         email: email,
         password: password,
         passwordConfirmation: _confirmPasswordController.text,
@@ -211,7 +213,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       if (!mounted) return;
 
       if (updatePasswordResult['success'] == true) {
-        final resendResult = await AuthService().resendOtp(email: email);
+        final resendResult = await _authService.resendOtp(email: email);
 
         if (!mounted) return;
 
@@ -233,7 +235,7 @@ class _RegisterScreenState extends State<RegisterScreen>
         return;
       }
 
-      final resendResult = await AuthService().resendOtp(email: email);
+      final resendResult = await _authService.resendOtp(email: email);
 
       if (!mounted) return;
 
@@ -246,7 +248,7 @@ class _RegisterScreenState extends State<RegisterScreen>
         return;
       }
 
-      final result = await AuthService().register(
+      final result = await _authService.register(
         email: email,
         password: password,
         passwordConfirmation: _confirmPasswordController.text,
@@ -273,7 +275,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       return;
     }
 
-    final loginResult = await AuthService().login(
+    final loginResult = await _authService.login(
       email: email,
       password: password,
     );
@@ -281,6 +283,26 @@ class _RegisterScreenState extends State<RegisterScreen>
     if (!mounted) return;
 
     if (loginResult['success'] == true) {
+      if (!_authService.isAccountActive(loginResult)) {
+        setState(() => _isLoading = false);
+        if (!mounted) return;
+        _showMessage(
+          loginResult['message']?.toString() ??
+              'Your account is inactive and cannot log in right now.',
+        );
+        return;
+      }
+
+      if (_authService.isRegistrationComplete(loginResult)) {
+        setState(() => _isLoading = false);
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+        );
+        return;
+      }
+
       final statusResult = await AuthService().getOnboardingStatus();
       setState(() => _isLoading = false);
 
@@ -301,7 +323,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     }
 
     if (loginResult['needs_verification'] == true) {
-      final resendResult = await AuthService().resendOtp(email: email);
+      final resendResult = await _authService.resendOtp(email: email);
       setState(() => _isLoading = false);
 
       if (!mounted) return;
@@ -322,16 +344,50 @@ class _RegisterScreenState extends State<RegisterScreen>
       }
       return;
     }
+
+    if (_authService.isRegistrationIncompleteResult(loginResult)) {
+      final existingToken = await AuthStorage.getToken();
+      setState(() => _isLoading = false);
+
+      if (!mounted) return;
+
+      if (existingToken != null && existingToken.isNotEmpty) {
+        final statusResult = await _authService.getOnboardingStatus();
+        if (!mounted) return;
+        if (statusResult['success'] == true) {
+          _navigateFromOnboardingStatus(
+            email: email,
+            statusData: statusResult['data'],
+          );
+          return;
+        }
+      }
+
+      _showMessage(
+        loginResult['message']?.toString() ??
+            'Your registration is incomplete. Please continue onboarding from your verified session.',
+      );
+      return;
+    }
+
+    if (_authService.isInactiveAccountResult(loginResult)) {
+      setState(() => _isLoading = false);
+      if (!mounted) return;
+      _showMessage(
+        loginResult['message']?.toString() ??
+            'Your account is inactive and cannot log in right now.',
+      );
+      return;
+    }
+
     setState(() => _isLoading = false);
 
     if (!mounted) return;
 
-    SuccessDialog.showCenteredDialog(
-      context: context,
-      title: 'Message',
-      message: loginResult['message']?.toString() ?? '',
-      icon: Icons.error_outline,
-      iconColor: errorRed,
+    _showMessage(
+      _authService.isInvalidCredentialsResult(loginResult)
+          ? 'Invalid email or password'
+          : loginResult['message']?.toString() ?? '',
     );
   }
 
@@ -404,6 +460,16 @@ class _RegisterScreenState extends State<RegisterScreen>
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(builder: (_) => nextScreen),
+    );
+  }
+
+  void _showMessage(String message) {
+    SuccessDialog.showCenteredDialog(
+      context: context,
+      title: 'Message',
+      message: message,
+      icon: Icons.error_outline,
+      iconColor: errorRed,
     );
   }
 
@@ -1021,7 +1087,13 @@ class _RegisterScreenState extends State<RegisterScreen>
               ),
             ),
           ),
-          const Positioned.fill(child: AppTextureOverlay()),
+          const Positioned.fill(
+            child: AppTextureOverlay(
+              opacity: 0.28,
+              minIconAlpha: 0.34,
+              maxIconAlpha: 0.58,
+            ),
+          ),
           SafeArea(
             bottom: false,
             child: Column(

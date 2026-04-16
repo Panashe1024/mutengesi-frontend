@@ -80,12 +80,13 @@ class _ReviewScreenState extends State<ReviewScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
-      final data = result['data'] as Map<String, dynamic>? ?? <String, dynamic>{};
+      final data =
+          result['data'] as Map<String, dynamic>? ?? <String, dynamic>{};
       setState(() {
         _personalData = data['personal_data'] as Map<String, dynamic>?;
         _businessData = data['business_data'] as Map<String, dynamic>?;
         _branchesData = data['branches_data'] as List<dynamic>?;
-        _isFetching   = false;
+        _isFetching = false;
       });
       _animationController.forward();
     } else {
@@ -100,24 +101,24 @@ class _ReviewScreenState extends State<ReviewScreen>
 
   Future<void> _confirm() async {
     setState(() => _isConfirming = true);
-    final branchesForSave = _normalizedBranchesForSave();
-    final result = await AuthService().finalizeOnboarding(
-      email: widget.email,
-      personalData: _personalData ?? {},
-      businessData: _businessData ?? {},
-      branchesData: branchesForSave,
-    );
-    setState(() => _isConfirming = false);
+    final authService = AuthService();
+    final result = await authService.confirmOnboarding();
+    if (!mounted) return;
 
+    setState(() => _isConfirming = false);
     if (!mounted) return;
 
     if (result['success'] == true) {
       await AuthStorage.clearOnboardingDrafts(widget.email);
       if (!mounted) return;
+      final registrationConfirmed = authService.isRegistrationComplete(result);
+      final accountActive = authService.isAccountActive(result);
       SuccessDialog.showCenteredDialog(
         context: context,
         title: 'All done!',
-        message: result['message']?.toString() ?? '',
+        message: registrationConfirmed && accountActive
+            ? result['message']?.toString() ?? ''
+            : '${result['message']?.toString() ?? 'Onboarding confirmed.'}\n\nYour latest status response does not show a fully active registered account yet.',
         icon: Icons.check_circle,
         iconColor: successGreen,
         onPositivePressed: () {
@@ -128,23 +129,16 @@ class _ReviewScreenState extends State<ReviewScreen>
           );
         },
       );
-    } else {
-      SuccessDialog.showCenteredDialog(
-        context: context,
-        title: 'Failed',
-        message: result['message']?.toString() ?? '',
-        icon: Icons.error_outline,
-        iconColor: errorRed,
-      );
+      return;
     }
-  }
 
-  List<Map<String, dynamic>> _normalizedBranchesForSave() {
-    final source = _branchesData ?? [];
-    return source
-        .whereType<Map>()
-        .map((branch) => Map<String, dynamic>.from(branch))
-        .toList();
+    SuccessDialog.showCenteredDialog(
+      context: context,
+      title: 'Failed',
+      message: result['message']?.toString() ?? '',
+      icon: Icons.error_outline,
+      iconColor: errorRed,
+    );
   }
 
   // ── UI helpers ─────────────────────────────────────────────────────────────
@@ -160,10 +154,10 @@ class _ReviewScreenState extends State<ReviewScreen>
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: deepPurple.withOpacity(0.08)),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -178,12 +172,13 @@ class _ReviewScreenState extends State<ReviewScreen>
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: [
-                  vibrantOrange.withOpacity(0.12),
-                  deepPurple.withOpacity(0.08),
+                  vibrantOrange.withValues(alpha: 0.12),
+                  deepPurple.withValues(alpha: 0.08),
                 ],
               ),
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(16)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(16),
+              ),
             ),
             child: Row(
               children: [
@@ -268,10 +263,10 @@ class _ReviewScreenState extends State<ReviewScreen>
       onEdit: _goToPersonalDetails,
       rows: [
         _SummaryRow('First Name', d['first_name']),
-        _SummaryRow('Last Name',  d['last_name']),
-        _SummaryRow('Email',      widget.email),
-        _SummaryRow('Phone 1',    d['phone1']),
-        _SummaryRow('Phone 2',    d['phone2']),
+        _SummaryRow('Last Name', d['last_name']),
+        _SummaryRow('Email', widget.email),
+        _SummaryRow('Phone 1', d['phone1']),
+        _SummaryRow('Phone 2', d['phone2']),
       ],
     );
   }
@@ -311,14 +306,46 @@ class _ReviewScreenState extends State<ReviewScreen>
         _SummaryRow('Branch Name', d['branch_name'] ?? d['name']),
         _SummaryRow('Branch Type', d['branch_type']),
         _SummaryRow('Employees', '${d['number_of_employees'] ?? ''}'),
-        _SummaryRow('Address',     d['address']),
-        _SummaryRow('City',        d['city']),
-        _SummaryRow('Suburb',      d['suburb']),
-        _SummaryRow('Country',     d['country']),
-        _SummaryRow('Phone',       d['phone_number'] ?? d['phone']),
-        _SummaryRow('Email',       d['email_address'] ?? d['email']),
+        _SummaryRow('Address', d['address']),
+        _SummaryRow('City', d['city']),
+        _SummaryRow('Suburb', d['suburb']),
+        _SummaryRow('Country', d['country']),
+        _SummaryRow('Phone', d['phone_number'] ?? d['phone']),
+        _SummaryRow('Email', d['email_address'] ?? d['email']),
       ],
     );
+  }
+
+  List<Map<String, dynamic>> _normalizedBranchesForSave() {
+    final rawBranches = _branchesData;
+    if (rawBranches == null || rawBranches.isEmpty) {
+      return widget.branchesDataForSave ?? const <Map<String, dynamic>>[];
+    }
+
+    return rawBranches.whereType<Map>().map((branch) {
+      final data = Map<String, dynamic>.from(
+        branch.map((key, value) => MapEntry(key.toString(), value)),
+      );
+
+      final branchName = (data['branch_name'] ?? data['name'])?.toString();
+      final phoneNumber = (data['phone_number'] ?? data['phone'])?.toString();
+      final emailAddress = (data['email_address'] ?? data['email'])?.toString();
+
+      if (branchName != null && branchName.isNotEmpty) {
+        data.putIfAbsent('branch_name', () => branchName);
+        data.putIfAbsent('name', () => branchName);
+      }
+      if (phoneNumber != null && phoneNumber.isNotEmpty) {
+        data.putIfAbsent('phone_number', () => phoneNumber);
+        data.putIfAbsent('phone', () => phoneNumber);
+      }
+      if (emailAddress != null && emailAddress.isNotEmpty) {
+        data.putIfAbsent('email_address', () => emailAddress);
+        data.putIfAbsent('email', () => emailAddress);
+      }
+
+      return data;
+    }).toList();
   }
 
   void _goToPersonalDetails() {
@@ -357,8 +384,7 @@ class _ReviewScreenState extends State<ReviewScreen>
       MaterialPageRoute(
         builder: (_) => BranchDetailsScreen(
           email: widget.email,
-          businessReference:
-              _businessData?['business_reference']?.toString(),
+          businessReference: _businessData?['business_reference']?.toString(),
           initialData: branches.isNotEmpty ? branches.first : null,
           businessDataForSave: _businessData,
           maxEnabledStep: widget.maxEnabledStep,
@@ -385,10 +411,10 @@ class _ReviewScreenState extends State<ReviewScreen>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  vibrantOrange.withOpacity(0.05),
-                  deepPurple.withOpacity(0.08),
-                  darkPurple.withOpacity(0.1),
-                  veryDarkPurple.withOpacity(0.05),
+                  vibrantOrange.withValues(alpha: 0.05),
+                  deepPurple.withValues(alpha: 0.08),
+                  darkPurple.withValues(alpha: 0.1),
+                  veryDarkPurple.withValues(alpha: 0.05),
                 ],
               ),
             ),
@@ -440,157 +466,182 @@ class _ReviewScreenState extends State<ReviewScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-
-                    // ── Page header ──────────────────────────────────────
-                    Container(
-                      padding: EdgeInsets.all(isDesktop ? 36 : 24),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.85),
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 20,
-                            offset: Offset(0, 5),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                  colors: [vibrantOrange, deepPurple]),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.rate_review_outlined,
-                                color: Colors.white, size: 40),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Review & Confirm',
-                            style: GoogleFonts.pacifico(
-                                fontSize: 26, color: deepPurple),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Check everything below — once you confirm, your data is saved permanently.',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.poppins(
-                                fontSize: 13, color: Colors.grey[600]),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // ── Loading state ────────────────────────────────────
-                    if (_isFetching)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 48),
-                        child: Column(
-                          children: [
-                            CircularProgressIndicator(color: vibrantOrange),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Loading your details…',
-                              style: GoogleFonts.poppins(
-                                  fontSize: 14, color: Colors.grey[500]),
-                            ),
-                          ],
-                        ),
-                      )
-
-                    // ── Error state ──────────────────────────────────────
-                    else if (_fetchError != null)
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: errorRed.withOpacity(0.07),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(Icons.error_outline,
-                                color: errorRed, size: 40),
-                            const SizedBox(height: 12),
-                            Text(
-                              _fetchError!,
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.poppins(
-                                  fontSize: 14, color: errorRed),
-                            ),
-                            const SizedBox(height: 16),
-                            TextButton.icon(
-                              onPressed: _fetchDraftData,
-                              icon: const Icon(Icons.refresh),
-                              label: Text('Try again',
-                                  style: GoogleFonts.poppins(
-                                      fontWeight: FontWeight.w600)),
-                              style: TextButton.styleFrom(
-                                  foregroundColor: vibrantOrange),
-                            ),
-                          ],
-                        ),
-                      )
-
-                    // ── Summary cards ────────────────────────────────────
-                    else
-                      FadeTransition(
-                        opacity: _fadeAnimation,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildPersonalSection(),
-                            _buildBusinessSection(),
-                            _buildBranchSection(),
-                          ],
-                        ),
-                      ),
-
-                    // ── Confirm button ───────────────────────────────────
-                    if (!_isFetching && _fetchError == null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'By confirming, your data will be saved permanently and cannot be undone.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.poppins(
-                            fontSize: 11, color: Colors.grey[400]),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 52,
-                        child: ElevatedButton(
-                          onPressed: _isConfirming ? null : _confirm,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: vibrantOrange,
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor:
-                                vibrantOrange.withOpacity(0.5),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(26),
-                            ),
-                            elevation: 3,
-                          ),
-                          child: _isConfirming
-                              ? const SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(
-                                      color: Colors.white, strokeWidth: 2.5),
-                                )
-                              : Text(
-                                  'Confirm & Finish',
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
+                            // ── Page header ──────────────────────────────────────
+                            Container(
+                              padding: EdgeInsets.all(isDesktop ? 36 : 24),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(30),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Colors.black12,
+                                    blurRadius: 20,
+                                    offset: Offset(0, 5),
                                   ),
+                                ],
+                              ),
+                              child: Column(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [vibrantOrange, deepPurple],
+                                      ),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.rate_review_outlined,
+                                      color: Colors.white,
+                                      size: 40,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'Review & Confirm',
+                                    style: GoogleFonts.pacifico(
+                                      fontSize: 26,
+                                      color: deepPurple,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Check everything below — once you confirm, your data is saved permanently.',
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 13,
+                                      color: Colors.grey[600],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 24),
+
+                            // ── Loading state ────────────────────────────────────
+                            if (_isFetching)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 48,
                                 ),
-                        ),
-                      ),
-                    ],
+                                child: Column(
+                                  children: [
+                                    CircularProgressIndicator(
+                                      color: vibrantOrange,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      'Loading your details…',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 14,
+                                        color: Colors.grey[500],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            // ── Error state ──────────────────────────────────────
+                            else if (_fetchError != null)
+                              Container(
+                                padding: const EdgeInsets.all(24),
+                                decoration: BoxDecoration(
+                                  color: errorRed.withValues(alpha: 0.07),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      color: errorRed,
+                                      size: 40,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _fetchError!,
+                                      textAlign: TextAlign.center,
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 14,
+                                        color: errorRed,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextButton.icon(
+                                      onPressed: _fetchDraftData,
+                                      icon: const Icon(Icons.refresh),
+                                      label: Text(
+                                        'Try again',
+                                        style: GoogleFonts.poppins(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: vibrantOrange,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            // ── Summary cards ────────────────────────────────────
+                            else
+                              FadeTransition(
+                                opacity: _fadeAnimation,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _buildPersonalSection(),
+                                    _buildBusinessSection(),
+                                    _buildBranchSection(),
+                                  ],
+                                ),
+                              ),
+
+                            // ── Confirm button ───────────────────────────────────
+                            if (!_isFetching && _fetchError == null) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                'By confirming, your data will be saved permanently and cannot be undone.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11,
+                                  color: Colors.grey[400],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  onPressed: _isConfirming ? null : _confirm,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: vibrantOrange,
+                                    foregroundColor: Colors.white,
+                                    disabledBackgroundColor: vibrantOrange
+                                        .withValues(alpha: 0.5),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(26),
+                                    ),
+                                    elevation: 3,
+                                  ),
+                                  child: _isConfirming
+                                      ? const SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2.5,
+                                          ),
+                                        )
+                                      : Text(
+                                          'Confirm & Finish',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

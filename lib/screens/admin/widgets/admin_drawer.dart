@@ -51,9 +51,9 @@ class AdminDrawer extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: kWhite.withOpacity(0.08), // light background on dark drawer
+              color: kWhite.withValues(alpha: 0.08), // light background on dark drawer
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: kWhite.withOpacity(0.08)),
+              border: Border.all(color: kWhite.withValues(alpha: 0.08)),
             ),
             child: Row(
               children: [
@@ -103,14 +103,14 @@ class AdminDrawer extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.06),
+                color: Colors.white.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 18,
-                    backgroundColor: vibrantOrange.withOpacity(0.15),
+                    backgroundColor: vibrantOrange.withValues(alpha: 0.15),
                     backgroundImage: image,
                     child: image == null
                         ? Text(
@@ -209,7 +209,7 @@ class _NavItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
-          color: selected ? Colors.white.withOpacity(0.08) : Colors.transparent,
+          color: selected ? Colors.white.withValues(alpha: 0.08) : Colors.transparent,
         ),
         child: Row(
           children: [

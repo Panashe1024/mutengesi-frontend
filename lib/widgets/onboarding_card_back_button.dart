@@ -69,7 +69,7 @@ class _OnboardingCardBackButtonState extends State<OnboardingCardBackButton>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: vibrantOrange.withOpacity(0.22),
+                          color: vibrantOrange.withValues(alpha: 0.22),
                           width: 2,
                         ),
                       ),

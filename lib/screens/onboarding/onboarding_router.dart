@@ -56,7 +56,7 @@ class OnboardingRouter {
           maxEnabledStep: resolvedMaxEnabledStep,
         );
       case 4:
-        return HomeScreen();
+        return const HomeScreen();
       default:
         return PersonalDetailsScreen(
           email: email,

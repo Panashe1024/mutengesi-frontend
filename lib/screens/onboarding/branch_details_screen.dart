@@ -170,10 +170,10 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
   }) async {
     focusNode?.requestFocus();
     await Future.delayed(const Duration(milliseconds: 50));
-    final context = key.currentContext;
-    if (context != null) {
+    final fieldContext = key.currentContext;
+    if (fieldContext != null && fieldContext.mounted) {
       await Scrollable.ensureVisible(
-        context,
+        fieldContext,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
         alignment: 0.2,
@@ -1179,24 +1179,6 @@ class _BranchDetailsScreenState extends State<BranchDetailsScreen>
     );
 
     return selectedCity;
-  }
-
-  String _generateBranchId() => 'BR${DateTime.now().millisecondsSinceEpoch}';
-
-  String _generateBranchCode(String branchName) {
-    final namePart = branchName
-        .trim()
-        .split(RegExp(r'\s+'))
-        .take(3)
-        .map((word) => word.replaceAll(RegExp(r'[^A-Za-z0-9]'), ''))
-        .where((word) => word.isNotEmpty)
-        .map((word) => word.substring(0, word.length > 3 ? 3 : word.length))
-        .join()
-        .toUpperCase();
-    final cityPart = (_selectedCity ?? 'MAIN')
-        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
-        .toUpperCase();
-    return '${namePart.isEmpty ? 'BRN' : namePart}-${cityPart.substring(0, cityPart.length > 3 ? 3 : cityPart.length)}';
   }
 
   Future<void> _submit() async {

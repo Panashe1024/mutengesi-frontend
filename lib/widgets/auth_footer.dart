@@ -12,7 +12,7 @@ class AuthFooter extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [veryDarkPurple.withOpacity(0.8), darkPurple.withOpacity(0.8)],
+          colors: [veryDarkPurple.withValues(alpha: 0.8), darkPurple.withValues(alpha: 0.8)],
         ),
       ),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),

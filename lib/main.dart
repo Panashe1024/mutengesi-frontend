@@ -1,7 +1,21 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:mutengesi/screens/login/login.dart';
+import 'package:mutengesi/services/windows_image_picker_camera_delegate.dart';
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+    final imagePicker = ImagePickerPlatform.instance;
+    if (imagePicker is CameraDelegatingImagePickerPlatform) {
+      imagePicker.cameraDelegate = WindowsImagePickerCameraDelegate(
+        appNavigatorKey,
+      );
+    }
+  }
   runApp(const MyApp());
 }
 
@@ -12,6 +26,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: appNavigatorKey,
       title: 'Flutter Demo',
       theme: ThemeData(
         // This is the theme of your application.

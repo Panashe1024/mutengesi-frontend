@@ -66,7 +66,7 @@ class TileCard extends StatelessWidget {
         border: Border.all(color: Colors.black12),
         boxShadow: [
           BoxShadow(
-            color: veryDarkPurple.withOpacity(0.06),
+            color: veryDarkPurple.withValues(alpha: 0.06),
             blurRadius: 14,
             offset: const Offset(0, 10),
           ),
@@ -96,8 +96,8 @@ class TileCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: accent.withOpacity(0.10),
-              border: Border.all(color: accent.withOpacity(0.18)),
+              color: accent.withValues(alpha: 0.10),
+              border: Border.all(color: accent.withValues(alpha: 0.18)),
             ),
             child: SizedBox(height: 120, child: child),
           ),
@@ -128,10 +128,10 @@ class BlackTileCard extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         color: kBlack,
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         boxShadow: [
           BoxShadow(
-            color: kBlack.withOpacity(0.25),
+            color: kBlack.withValues(alpha: 0.25),
             blurRadius: 18,
             offset: const Offset(0, 12),
           ),
@@ -166,8 +166,8 @@ class BlackTileCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: kWhite.withOpacity(0.06),
-              border: Border.all(color: kWhite.withOpacity(0.08)),
+              color: kWhite.withValues(alpha: 0.06),
+              border: Border.all(color: kWhite.withValues(alpha: 0.08)),
             ),
             child: SizedBox(height: 120, child: child),
           ),
@@ -201,7 +201,7 @@ class WideTileCard extends StatelessWidget {
         border: Border.all(color: Colors.black12),
         boxShadow: [
           BoxShadow(
-            color: veryDarkPurple.withOpacity(0.06),
+            color: veryDarkPurple.withValues(alpha: 0.06),
             blurRadius: 14,
             offset: const Offset(0, 10),
           ),
@@ -231,8 +231,8 @@ class WideTileCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: deepPurple.withOpacity(0.06),
-              border: Border.all(color: deepPurple.withOpacity(0.14)),
+              color: deepPurple.withValues(alpha: 0.06),
+              border: Border.all(color: deepPurple.withValues(alpha: 0.14)),
             ),
             child: SizedBox(height: 220, child: child),
           ),

@@ -53,7 +53,7 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: const Color(0xFFF3F1FA),
-        selectedColor: vibrantOrange.withOpacity(0.15),
+        selectedColor: vibrantOrange.withValues(alpha: 0.15),
         labelStyle: const TextStyle(color: veryDarkPurple),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),

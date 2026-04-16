@@ -14,14 +14,14 @@ class OnboardingHeaderLine extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         gradient: LinearGradient(
           colors: [
-            vibrantOrange.withOpacity(0.85),
-            Colors.orangeAccent.withOpacity(0.72),
-            deepPurple.withOpacity(0.6),
+            vibrantOrange.withValues(alpha: 0.85),
+            Colors.orangeAccent.withValues(alpha: 0.72),
+            deepPurple.withValues(alpha: 0.6),
           ],
         ),
         boxShadow: [
           BoxShadow(
-            color: vibrantOrange.withOpacity(0.24),
+            color: vibrantOrange.withValues(alpha: 0.24),
             blurRadius: 12,
             offset: const Offset(0, 3),
           ),

@@ -171,7 +171,7 @@ class _JanDecHoverBarsPainter extends CustomPainter {
 
     // subtle grid
     final gridPaint = Paint()
-      ..color = Colors.black.withOpacity(0.05)
+      ..color = Colors.black.withValues(alpha: 0.05)
       ..strokeWidth = 1;
     for (int i = 1; i <= 2; i++) {
       final y = padT + (h * i / 3);
@@ -192,7 +192,7 @@ class _JanDecHoverBarsPainter extends CustomPainter {
       final isHover = hoverIndex == i;
       final paint = Paint()
         ..style = PaintingStyle.fill
-        ..color = isHover ? barColor : barColor.withOpacity(0.75);
+        ..color = isHover ? barColor : barColor.withValues(alpha: 0.75);
 
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, barW, barH),
@@ -204,7 +204,7 @@ class _JanDecHoverBarsPainter extends CustomPainter {
       if (isHover) {
         canvas.drawRRect(
           rrect.inflate(3),
-          Paint()..color = barColor.withOpacity(0.10),
+          Paint()..color = barColor.withValues(alpha: 0.10),
         );
       }
 
@@ -213,7 +213,7 @@ class _JanDecHoverBarsPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: label,
-          style: TextStyle(fontSize: 10, color: Colors.black.withOpacity(0.55), fontWeight: FontWeight.w600),
+          style: TextStyle(fontSize: 10, color: Colors.black.withValues(alpha: 0.55), fontWeight: FontWeight.w600),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -364,7 +364,7 @@ class _LocationBarsPainter extends CustomPainter {
     final safeMax = maxV == 0 ? 1 : maxV;
 
     final gridPaint = Paint()
-      ..color = Colors.black.withOpacity(0.05)
+      ..color = Colors.black.withValues(alpha: 0.05)
       ..strokeWidth = 1;
     for (int i = 1; i <= 2; i++) {
       final y = padT + (h * i / 3);
@@ -385,7 +385,7 @@ class _LocationBarsPainter extends CustomPainter {
       final isHover = hoverIndex == i;
       final paint = Paint()
         ..style = PaintingStyle.fill
-        ..color = isHover ? kBlack : kBlack.withOpacity(0.75);
+        ..color = isHover ? kBlack : kBlack.withValues(alpha: 0.75);
 
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, barW, barH),
@@ -397,14 +397,14 @@ class _LocationBarsPainter extends CustomPainter {
       if (isHover) {
         canvas.drawRRect(
           rrect.inflate(3),
-          Paint()..color = kBlack.withOpacity(0.08),
+          Paint()..color = kBlack.withValues(alpha: 0.08),
         );
       }
 
       final tp = TextPainter(
         text: TextSpan(
           text: _short(items[i].location),
-          style: TextStyle(fontSize: 10, color: Colors.black.withOpacity(0.55), fontWeight: FontWeight.w600),
+          style: TextStyle(fontSize: 10, color: Colors.black.withValues(alpha: 0.55), fontWeight: FontWeight.w600),
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: barW + gap);
@@ -451,7 +451,7 @@ class _TooltipBubble extends StatelessWidget {
         color: kBlack,
         boxShadow: [
           BoxShadow(
-            color: kBlack.withOpacity(0.18),
+            color: kBlack.withValues(alpha: 0.18),
             blurRadius: 14,
             offset: const Offset(0, 10),
           ),

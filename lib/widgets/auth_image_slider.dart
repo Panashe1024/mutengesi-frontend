@@ -73,7 +73,7 @@ class _AuthImageSliderState extends State<AuthImageSlider> {
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
                           colors: [
-                            veryDarkPurple.withOpacity(0.55),
+                            veryDarkPurple.withValues(alpha: 0.55),
                             Colors.transparent,
                           ],
                         ),

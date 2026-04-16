@@ -73,6 +73,13 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
     );
   }
 
+  void _openMarketPlace() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const CompaniesScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
@@ -97,437 +104,500 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
         ),
         child: Stack(
           children: [
-            const Positioned.fill(child: AppTextureOverlay()),
+            const Positioned.fill(
+              child: AppTextureOverlay(
+                opacity: 0.28,
+                minIconAlpha: 0.34,
+                maxIconAlpha: 0.58,
+              ),
+            ),
             Column(
               children: [
-            // Top Header Section - Only show for Web/Tablet
-            if (!isMobile)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 16,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      AppConstants.appName,
-                      style: GoogleFonts.pacifico(
-                        color: vibrantOrange,
-                        fontSize: 30,
-                        fontWeight: FontWeight.bold,
-                      ),
+                // Top Header Section - Only show for Web/Tablet
+                if (!isMobile)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 16,
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [deepPurple, vibrantOrange],
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.point_of_sale_rounded,
-                        color: kWhite,
-                        size: 32,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-            // Login Form Section
-            Expanded(
-              child: Center(
-                child: Container(
-                  width: isWeb || isTablet ? 400 : double.infinity,
-                  padding: const EdgeInsets.all(24),
-                  child: Form(
-                    key: _formKey,
-                    child: ListView(
-                      shrinkWrap: true,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        // MOBILE: Rounded container with texture background for logo + title + tagline
-                        if (isMobile) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 8),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 18,
-                                horizontal: 16,
-                              ),
-                              decoration: BoxDecoration(
-                                image: const DecorationImage(
-                                  image: AssetImage(AppConstants.textureImage),
-                                  fit: BoxFit.cover,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: kBlack.withValues(alpha: 0.12),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: veryDarkPurple.withValues(alpha: 0.4),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(12),
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [vibrantOrange, deepPurple],
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(
-                                        Icons.point_of_sale_rounded,
-                                        color: kWhite,
-                                        size: 40,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      AppConstants.appName,
-                                      style: GoogleFonts.pacifico(
-                                        fontSize: 28,
-                                        color: vibrantOrange,
-                                        fontWeight: FontWeight.bold,
-                                        shadows: [
-                                          Shadow(
-                                            color: veryDarkPurple.withValues(
-                                              alpha: 0.8,
-                                            ),
-                                            blurRadius: 6,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      AppConstants.appTagline,
-                                      style: TextStyle(
-                                        fontStyle: FontStyle.italic,
-                                        fontSize: 13,
-                                        color: white70,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                        ] else ...[
-                          const SizedBox(height: 12),
-                          Center(
-                            child: Text(
-                              AppConstants.appTagline,
-                              style: GoogleFonts.poppins(
-                                fontStyle: FontStyle.italic,
-                                fontSize: 16,
-                                color: darkPurple,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                        ],
-
-                        // Email field with validation
-                        TextFormField(
-                          controller: _emailController,
-                          onChanged: (_) => _normalizeEmailInput(),
-                          decoration: InputDecoration(
-                            labelText: 'Email',
-                            prefixIcon: Icon(
-                              Icons.email_outlined,
-                              color: deepPurple,
-                            ),
-                            filled: true,
-                            fillColor: kWhite,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(
-                                color: vibrantOrange,
-                                width: 2,
-                              ),
-                            ),
-                            errorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: errorRed, width: 1),
-                            ),
-                            focusedErrorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: errorRed, width: 2),
-                            ),
-                          ),
-                          keyboardType: TextInputType.emailAddress,
-                          validator: (value) {
-                            final text =
-                                value?.trim().toLowerCase().replaceAll(
-                                  RegExp(r'\s+'),
-                                  '',
-                                ) ??
-                                '';
-                            if (text.isEmpty) {
-                              return AppConstants.emailRequired;
-                            }
-                            if (!_widgetsMethods.isValidEmail(text)) {
-                              return AppConstants.validEmailRequired;
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Password field
-                        TextFormField(
-                          controller: _passwordController,
-                          obscureText: _obscurePassword,
-                          decoration: InputDecoration(
-                            labelText: 'Password',
-                            prefixIcon: Icon(
-                              Icons.fingerprint,
-                              color: deepPurple,
-                            ),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
-                                color: deepPurple,
-                              ),
-                              onPressed: _togglePasswordVisibility,
-                            ),
-                            filled: true,
-                            fillColor: kWhite,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(
-                                color: vibrantOrange,
-                                width: 2,
-                              ),
-                            ),
-                            errorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: errorRed, width: 1),
-                            ),
-                            focusedErrorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: errorRed, width: 2),
-                            ),
-                          ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) {
-                              return AppConstants.passwordRequired;
-                            }
-                            if (value.length < 6) {
-                              return AppConstants.passwordLength;
-                            }
-                            return null;
-                          },
-                        ),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: _handleForgotPassword,
-                            child: Text(
-                              "Forgot Password?",
-                              style: TextStyle(color: vibrantOrange),
-                            ),
+                        Text(
+                          AppConstants.appName,
+                          style: GoogleFonts.pacifico(
+                            color: vibrantOrange,
+                            fontSize: 30,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 12),
-
-                        // Login button
-                        ElevatedButton(
-                          onPressed: _isLoading
-                              ? null
-                              : _loginWithEmailAndPassword,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: vibrantOrange,
-                            foregroundColor: kWhite,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [deepPurple, vibrantOrange],
                             ),
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            elevation: 3,
-                            shadowColor: vibrantOrange.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: _isLoading
-                              ? SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      kWhite,
-                                    ),
-                                  ),
-                                )
-                              : Text(
-                                  'Login',
-                                  style: GoogleFonts.loveYaLikeASister(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                        ),
-                        const SizedBox(height: 24),
-
-                        Center(
-                          child: Text(
-                            "or continue with",
-                            style: TextStyle(color: darkPurple),
+                          child: Icon(
+                            Icons.point_of_sale_rounded,
+                            color: kWhite,
+                            size: 32,
                           ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Row with Google | Fingerprint | Facebook
-                        Row(
-                          children: [
-                            // Google button (left)
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () {},
-                                icon: Icon(
-                                  Icons.g_mobiledata,
-                                  color: deepPurple,
-                                ),
-                                label: Text(
-                                  "Google",
-                                  style: TextStyle(color: deepPurple),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  side: BorderSide(
-                                    color: deepPurple.withValues(alpha: 0.5),
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            const SizedBox(width: 12),
-
-                            // Fingerprint button (middle)
-                            SizedBox(
-                              width: 56,
-                              height: 56,
-                              child: ElevatedButton(
-                                onPressed: _authInProgress
-                                    ? null
-                                    : _authenticateWithBiometrics,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: deepPurple,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  elevation: 2,
-                                ),
-                                child: _authInProgress
-                                    ? SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: kWhite,
-                                        ),
-                                      )
-                                    : Icon(
-                                        Icons.fingerprint,
-                                        color: kWhite,
-                                        size: 32,
-                                      ),
-                              ),
-                            ),
-
-                            const SizedBox(width: 12),
-
-                            // Facebook button (right)
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () {},
-                                icon: Icon(Icons.facebook, color: deepPurple),
-                                label: Text(
-                                  "Facebook",
-                                  style: TextStyle(color: deepPurple),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  side: BorderSide(
-                                    color: deepPurple.withValues(alpha: 0.5),
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 24),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              "Don't have an account?",
-                              style: TextStyle(color: darkPurple),
-                            ),
-                            // In the Row where it says "Don't have an account?"
-                            TextButton(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const RegisterScreen(),
-                                  ),
-                                );
-                              },
-                              child: Text(
-                                "Sign Up",
-                                style: TextStyle(
-                                  color: vibrantOrange,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),
                   ),
+
+                // Login Form Section
+                Expanded(
+                  child: Center(
+                    child: Container(
+                      width: isWeb || isTablet ? 400 : double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      child: Form(
+                        key: _formKey,
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            // MOBILE: Rounded container with texture background for logo + title + tagline
+                            if (isMobile) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(16),
+                                child: Container(
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 18,
+                                    horizontal: 16,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    image: const DecorationImage(
+                                      image: AssetImage(
+                                        AppConstants.textureImage,
+                                      ),
+                                      fit: BoxFit.cover,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: kBlack.withValues(alpha: 0.12),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: veryDarkPurple.withValues(
+                                        alpha: 0.4,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              colors: [
+                                                vibrantOrange,
+                                                deepPurple,
+                                              ],
+                                            ),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.point_of_sale_rounded,
+                                            color: kWhite,
+                                            size: 40,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          AppConstants.appName,
+                                          style: GoogleFonts.pacifico(
+                                            fontSize: 28,
+                                            color: vibrantOrange,
+                                            fontWeight: FontWeight.bold,
+                                            shadows: [
+                                              Shadow(
+                                                color: veryDarkPurple
+                                                    .withValues(alpha: 0.8),
+                                                blurRadius: 6,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          AppConstants.appTagline,
+                                          style: TextStyle(
+                                            fontStyle: FontStyle.italic,
+                                            fontSize: 13,
+                                            color: white70,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 24),
+                            ] else ...[
+                              const SizedBox(height: 12),
+                              Center(
+                                child: Text(
+                                  AppConstants.appTagline,
+                                  style: GoogleFonts.poppins(
+                                    fontStyle: FontStyle.italic,
+                                    fontSize: 16,
+                                    color: darkPurple,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 24),
+                            ],
+
+                            // Email field with validation
+                            TextFormField(
+                              controller: _emailController,
+                              onChanged: (_) => _normalizeEmailInput(),
+                              decoration: InputDecoration(
+                                labelText: 'Email',
+                                prefixIcon: Icon(
+                                  Icons.email_outlined,
+                                  color: deepPurple,
+                                ),
+                                filled: true,
+                                fillColor: kWhite,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: vibrantOrange,
+                                    width: 2,
+                                  ),
+                                ),
+                                errorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: errorRed,
+                                    width: 1,
+                                  ),
+                                ),
+                                focusedErrorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: errorRed,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              keyboardType: TextInputType.emailAddress,
+                              validator: (value) {
+                                final text =
+                                    value?.trim().toLowerCase().replaceAll(
+                                      RegExp(r'\s+'),
+                                      '',
+                                    ) ??
+                                    '';
+                                if (text.isEmpty) {
+                                  return AppConstants.emailRequired;
+                                }
+                                if (!_widgetsMethods.isValidEmail(text)) {
+                                  return AppConstants.validEmailRequired;
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Password field
+                            TextFormField(
+                              controller: _passwordController,
+                              obscureText: _obscurePassword,
+                              decoration: InputDecoration(
+                                labelText: 'Password',
+                                prefixIcon: Icon(
+                                  Icons.fingerprint,
+                                  color: deepPurple,
+                                ),
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off
+                                        : Icons.visibility,
+                                    color: deepPurple,
+                                  ),
+                                  onPressed: _togglePasswordVisibility,
+                                ),
+                                filled: true,
+                                fillColor: kWhite,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: vibrantOrange,
+                                    width: 2,
+                                  ),
+                                ),
+                                errorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: errorRed,
+                                    width: 1,
+                                  ),
+                                ),
+                                focusedErrorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: errorRed,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return AppConstants.passwordRequired;
+                                }
+                                if (value.length < 6) {
+                                  return AppConstants.passwordLength;
+                                }
+                                return null;
+                              },
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _handleForgotPassword,
+                                child: Text(
+                                  "Forgot Password?",
+                                  style: TextStyle(color: vibrantOrange),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Login button
+                            ElevatedButton(
+                              onPressed: _isLoading
+                                  ? null
+                                  : _loginWithEmailAndPassword,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: vibrantOrange,
+                                foregroundColor: kWhite,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                elevation: 3,
+                                shadowColor: vibrantOrange.withValues(
+                                  alpha: 0.5,
+                                ),
+                              ),
+                              child: _isLoading
+                                  ? SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              kWhite,
+                                            ),
+                                      ),
+                                    )
+                                  : Text(
+                                      'Login',
+                                      style: GoogleFonts.loveYaLikeASister(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _isLoading ? null : _openMarketPlace,
+                              icon: const Icon(Icons.storefront_rounded),
+                              label: Text(
+                                'Market Place',
+                                style: GoogleFonts.loveYaLikeASister(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: deepPurple,
+                                side: BorderSide(
+                                  color: deepPurple.withValues(alpha: 0.35),
+                                  width: 1.4,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+
+                            Center(
+                              child: Text(
+                                "or continue with",
+                                style: TextStyle(color: darkPurple),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Row with Google | Fingerprint | Facebook
+                            Row(
+                              children: [
+                                // Google button (left)
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {},
+                                    icon: Icon(
+                                      Icons.g_mobiledata,
+                                      color: deepPurple,
+                                    ),
+                                    label: Text(
+                                      "Google",
+                                      style: TextStyle(color: deepPurple),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      side: BorderSide(
+                                        color: deepPurple.withValues(
+                                          alpha: 0.5,
+                                        ),
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                                const SizedBox(width: 12),
+
+                                // Fingerprint button (middle)
+                                SizedBox(
+                                  width: 56,
+                                  height: 56,
+                                  child: ElevatedButton(
+                                    onPressed: _authInProgress
+                                        ? null
+                                        : _authenticateWithBiometrics,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: deepPurple,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      elevation: 2,
+                                    ),
+                                    child: _authInProgress
+                                        ? SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: kWhite,
+                                            ),
+                                          )
+                                        : Icon(
+                                            Icons.fingerprint,
+                                            color: kWhite,
+                                            size: 32,
+                                          ),
+                                  ),
+                                ),
+
+                                const SizedBox(width: 12),
+
+                                // Facebook button (right)
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {},
+                                    icon: Icon(
+                                      Icons.facebook,
+                                      color: deepPurple,
+                                    ),
+                                    label: Text(
+                                      "Facebook",
+                                      style: TextStyle(color: deepPurple),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      side: BorderSide(
+                                        color: deepPurple.withValues(
+                                          alpha: 0.5,
+                                        ),
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+
+                            const SizedBox(height: 24),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  "Don't have an account?",
+                                  style: TextStyle(color: darkPurple),
+                                ),
+                                // In the Row where it says "Don't have an account?"
+                                TextButton(
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const RegisterScreen(),
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    "Sign Up",
+                                    style: TextStyle(
+                                      color: vibrantOrange,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
 
                 const AuthFooter(),
               ],

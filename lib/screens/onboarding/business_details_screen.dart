@@ -136,10 +136,10 @@ class _BusinessDetailsScreenState extends State<BusinessDetailsScreen>
   }) async {
     focusNode?.requestFocus();
     await Future.delayed(const Duration(milliseconds: 50));
-    final context = key.currentContext;
-    if (context != null) {
+    final fieldContext = key.currentContext;
+    if (fieldContext != null && fieldContext.mounted) {
       await Scrollable.ensureVisible(
-        context,
+        fieldContext,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
         alignment: 0.2,

@@ -3,7 +3,16 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 class AppTextureOverlay extends StatelessWidget {
-  const AppTextureOverlay({super.key});
+  const AppTextureOverlay({
+    super.key,
+    this.opacity = 0.18,
+    this.minIconAlpha = 0.24,
+    this.maxIconAlpha = 0.42,
+  });
+
+  final double opacity;
+  final double minIconAlpha;
+  final double maxIconAlpha;
 
   static const _anchorColors = <Color>[
     Color(0xFFB85C38),
@@ -43,7 +52,7 @@ class AppTextureOverlay extends StatelessWidget {
           final cellHeight = height / rowCount;
 
           return Opacity(
-            opacity: 0.18,
+            opacity: opacity,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -70,6 +79,8 @@ class AppTextureOverlay extends StatelessWidget {
                         size: iconSize.toDouble(),
                         rotationDegrees:
                             ((row + col) % 5 - 2) * (isAnchor ? 11.0 : 9.0),
+                        minAlpha: minIconAlpha,
+                        maxAlpha: maxIconAlpha,
                         color: isAnchor
                             ? anchorColor
                             : (row + col).isEven
@@ -94,6 +105,8 @@ class _PatternIcon extends StatelessWidget {
     required this.size,
     required this.rotationDegrees,
     required this.color,
+    required this.minAlpha,
+    required this.maxAlpha,
   });
 
   final IconData icon;
@@ -102,6 +115,8 @@ class _PatternIcon extends StatelessWidget {
   final double size;
   final double rotationDegrees;
   final Color color;
+  final double minAlpha;
+  final double maxAlpha;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +129,10 @@ class _PatternIcon extends StatelessWidget {
           icon,
           size: size,
           color: color.withValues(
-            alpha: (0.24 + ((size - 16) / 16) * 0.18).clamp(0.24, 0.42),
+            alpha: (minAlpha + ((size - 16) / 16) * 0.18).clamp(
+              minAlpha,
+              maxAlpha,
+            ),
           ),
         ),
       ),

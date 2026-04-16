@@ -166,6 +166,61 @@ class AuthService {
     return result;
   }
 
+  bool isRegistrationComplete(Map<String, dynamic> result) {
+    return _extractStatusFlag(
+          result,
+          dataKeys: const ['registration_status', 'registered'],
+          userKeys: const ['registered'],
+        ) ??
+        false;
+  }
+
+  bool isAccountActive(Map<String, dynamic> result) {
+    return _extractStatusFlag(
+          result,
+          dataKeys: const ['active_status', 'active'],
+          userKeys: const ['active'],
+        ) ??
+        true;
+  }
+
+  bool isRegistrationIncompleteResult(Map<String, dynamic> result) {
+    final registrationComplete = _extractStatusFlag(
+      result,
+      dataKeys: const ['registration_status', 'registered'],
+      userKeys: const ['registered'],
+    );
+    if (registrationComplete == true) return false;
+    final message = _resultMessage(result);
+    return result['statusCode'] == 403 &&
+        !(_boolResult(result['needs_verification']) ?? false) &&
+        !isInactiveAccountResult(result) &&
+        (registrationComplete == false ||
+            message.contains('registration') ||
+            message.contains('registered') ||
+            message.contains('incomplete') ||
+            message.contains('not completed') ||
+            message.contains('onboarding'));
+  }
+
+  bool isInactiveAccountResult(Map<String, dynamic> result) {
+    if (!isAccountActive(result)) return true;
+    final message = _resultMessage(result);
+    return result['statusCode'] == 403 &&
+        (message.contains('inactive') ||
+            message.contains('not active') ||
+            message.contains('blocked') ||
+            message.contains('disabled'));
+  }
+
+  bool isInvalidCredentialsResult(Map<String, dynamic> result) {
+    if (result['statusCode'] == 401) return true;
+    final message = _resultMessage(result);
+    return message.contains('invalid email or password') ||
+        message.contains('invalid credentials') ||
+        message.contains('incorrect password');
+  }
+
   Future<Map<String, dynamic>> getCurrentUser() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
@@ -576,6 +631,7 @@ class AuthService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return {
           ...json,
+          'data': json['data'],
           'success': json['success'] ?? true,
           'message': _extractMessage(json) ?? 'Request completed successfully.',
           'needs_verification': _needsVerification(json),
@@ -600,6 +656,7 @@ class AuthService {
 
       return {
         'success': false,
+        'data': json['data'],
         'message': message,
         'errors': json['errors'] ?? {},
         'needs_verification': _needsVerification(
@@ -619,6 +676,7 @@ class AuthService {
     } catch (e) {
       return {
         'success': false,
+        'data': null,
         'message': rawBody.isNotEmpty
             ? rawBody
             : 'Network error or invalid response',
@@ -638,6 +696,49 @@ class AuthService {
         'rawBody': rawBody,
       };
     }
+  }
+
+  bool? _extractStatusFlag(
+    Map<String, dynamic> result, {
+    required List<String> dataKeys,
+    required List<String> userKeys,
+  }) {
+    for (final key in dataKeys) {
+      final value = _boolResult(
+        result['data'] is Map<String, dynamic>
+            ? (result['data'] as Map<String, dynamic>)[key]
+            : null,
+      );
+      if (value != null) return value;
+    }
+
+    final data = result['data'];
+    if (data is Map<String, dynamic>) {
+      final user = data['user'];
+      if (user is Map<String, dynamic>) {
+        for (final key in userKeys) {
+          final value = _boolResult(user[key]);
+          if (value != null) return value;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  bool? _boolResult(dynamic value) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final normalized = value.trim().toLowerCase();
+      if (normalized == 'true' || normalized == '1') return true;
+      if (normalized == 'false' || normalized == '0') return false;
+    }
+    return null;
+  }
+
+  String _resultMessage(Map<String, dynamic> result) {
+    return (result['message']?.toString() ?? '').trim().toLowerCase();
   }
 
   String? _extractMessage(Map<String, dynamic> json) {

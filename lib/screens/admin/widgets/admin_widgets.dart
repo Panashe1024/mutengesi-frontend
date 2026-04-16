@@ -191,7 +191,7 @@ class AddButton extends StatelessWidget {
         gradient: const LinearGradient(colors: [vibrantOrange, deepPurple]),
         boxShadow: [
           BoxShadow(
-            color: deepPurple.withOpacity(0.18),
+            color: deepPurple.withValues(alpha: 0.18),
             blurRadius: 18,
             offset: const Offset(0, 10),
           ),
@@ -280,14 +280,14 @@ class Sidebar extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.06),
+                color: Colors.white.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 18,
-                    backgroundColor: vibrantOrange.withOpacity(0.15),
+                    backgroundColor: vibrantOrange.withValues(alpha: 0.15),
                     backgroundImage: image,
                     child: image == null
                         ? Text(
@@ -403,7 +403,7 @@ class NavItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
-          color: selected ? Colors.white.withOpacity(0.08) : Colors.transparent,
+          color: selected ? Colors.white.withValues(alpha: 0.08) : Colors.transparent,
         ),
         child: Row(
           children: [
@@ -528,7 +528,7 @@ class FancyStatCard extends StatelessWidget {
               child: Container(
                 height: 90,
                 width: 90,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: accent.withOpacity(0.10)),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: accent.withValues(alpha: 0.10)),
               ),
             ),
             Positioned(
@@ -537,7 +537,7 @@ class FancyStatCard extends StatelessWidget {
               child: Container(
                 height: 110,
                 width: 110,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: deepPurple.withOpacity(0.06)),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: deepPurple.withValues(alpha: 0.06)),
               ),
             ),
             Row(
@@ -547,7 +547,7 @@ class FancyStatCard extends StatelessWidget {
                   width: 48,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
-                    gradient: LinearGradient(colors: [accent.withOpacity(0.9), deepPurple.withOpacity(0.85)]),
+                    gradient: LinearGradient(colors: [accent.withValues(alpha: 0.9), deepPurple.withValues(alpha: 0.85)]),
                   ),
                   child: Icon(icon, color: Colors.white),
                 ),
@@ -690,8 +690,8 @@ class EmptyState extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        color: deepPurple.withOpacity(0.06),
-        border: Border.all(color: deepPurple.withOpacity(0.15)),
+        color: deepPurple.withValues(alpha: 0.06),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.15)),
       ),
       child: Row(
         children: [
@@ -700,7 +700,7 @@ class EmptyState extends StatelessWidget {
             width: 46,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: vibrantOrange.withOpacity(0.12),
+              color: vibrantOrange.withValues(alpha: 0.12),
             ),
             child: Icon(icon, color: vibrantOrange),
           ),

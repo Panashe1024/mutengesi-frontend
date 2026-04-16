@@ -22,7 +22,6 @@ class AuthStepIndicator extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: List.generate(steps.length, (index) {
         final isActive = index == currentStep;
-        final isPast = index < currentStep; // Not used but could be styled differently
 
         return GestureDetector(
           onTap: () {

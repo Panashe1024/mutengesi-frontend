@@ -4,11 +4,14 @@ import '../../constants/colors.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/dialog.dart';
 import '../../services/auth_service.dart';
+import '../../services/auth_storage.dart';
 import '../auth/otp_verification_screen.dart';
+import '../home_screen.dart';
 import '../onboarding/onboarding_router.dart';
 
 class LoginWidgetsMethods {
   final LocalAuthentication _localAuth = LocalAuthentication();
+  final AuthService _authService = AuthService();
 
   bool isValidEmail(String email) {
     return RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email);
@@ -114,7 +117,7 @@ class LoginWidgetsMethods {
       RegExp(r'\s+'),
       '',
     );
-    final result = await AuthService().login(
+    final result = await _authService.login(
       email: trimmedEmail,
       password: password,
     );
@@ -124,23 +127,31 @@ class LoginWidgetsMethods {
     if (!context.mounted) return;
 
     if (result['success']) {
-      final onboarding = result['data']?['onboarding'];
-      final nextScreen = OnboardingRouter.getScreen(
-        currentStep: onboarding?['current_step'] ?? 0,
+      if (!_authService.isAccountActive(result)) {
+        _showMessage(
+          context,
+          result['message']?.toString() ??
+              'Your account is currently inactive.',
+        );
+        return;
+      }
+
+      if (_authService.isRegistrationComplete(result)) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+        );
+        return;
+      }
+
+      await _resumeOnboarding(
+        context: context,
         email: trimmedEmail,
-        businessReference: onboarding?['business_data']?['business_reference'],
-        personalData: onboarding?['personal_data'],
-        businessData: onboarding?['business_data'],
-        branchesData: onboarding?['branches_data'],
-      );
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => nextScreen),
+        fallbackOnboarding: result['data']?['onboarding'],
       );
     } else {
-      // Check if the error indicates unverified email
       if (result['needs_verification'] == true) {
-        final resendResult = await AuthService().resendOtp(email: trimmedEmail);
+        final resendResult = await _authService.resendOtp(email: trimmedEmail);
 
         if (!context.mounted) return;
 
@@ -158,25 +169,109 @@ class LoginWidgetsMethods {
           return;
         }
 
-        SuccessDialog.showCenteredDialog(
-          context: context,
-          title: 'Message',
-          message:
-              resendResult['message']?.toString() ??
+        _showMessage(
+          context,
+          resendResult['message']?.toString() ??
               result['message']?.toString() ??
               '',
-          icon: Icons.error_outline,
-          iconColor: errorRed,
         );
-      } else {
-        SuccessDialog.showCenteredDialog(
-          context: context,
-          title: 'Message',
-          message: result['message']?.toString() ?? '',
-          icon: Icons.error_outline,
-          iconColor: errorRed,
-        );
+        return;
       }
+
+      if (_authService.isRegistrationIncompleteResult(result)) {
+        await _resumeOnboarding(
+          context: context,
+          email: trimmedEmail,
+          fallbackOnboarding: result['data']?['onboarding'],
+          emptyTokenMessage:
+              result['message']?.toString() ??
+              'Your registration is incomplete. Please continue onboarding from your verified session.',
+        );
+        return;
+      }
+
+      if (_authService.isInactiveAccountResult(result)) {
+        _showMessage(
+          context,
+          result['message']?.toString() ??
+              'Your account is inactive and cannot log in right now.',
+        );
+        return;
+      }
+
+      _showMessage(
+        context,
+        _authService.isInvalidCredentialsResult(result)
+            ? 'Invalid email or password'
+            : result['message']?.toString() ?? '',
+      );
     }
+  }
+
+  Future<void> _resumeOnboarding({
+    required BuildContext context,
+    required String email,
+    dynamic fallbackOnboarding,
+    String? emptyTokenMessage,
+  }) async {
+    final existingToken = await AuthStorage.getToken();
+    if (existingToken == null || existingToken.isEmpty) {
+      if (!context.mounted) return;
+      _showMessage(
+        context,
+        emptyTokenMessage ??
+            'Your registration is incomplete. Please verify your email and continue onboarding.',
+      );
+      return;
+    }
+
+    final statusResult = await _authService.getOnboardingStatus();
+    if (!context.mounted) return;
+
+    final onboardingData = statusResult['success'] == true
+        ? statusResult['data']
+        : fallbackOnboarding;
+
+    if (onboardingData is! Map<String, dynamic>) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              OnboardingRouter.getScreen(currentStep: 0, email: email),
+        ),
+      );
+      return;
+    }
+
+    final mergedOnboarding = await AuthStorage.mergeOnboardingDrafts(
+      email: email,
+      onboardingData: onboardingData,
+    );
+    if (!context.mounted) return;
+
+    final nextScreen = OnboardingRouter.getScreen(
+      currentStep: mergedOnboarding['current_step'] ?? 0,
+      email: email,
+      businessReference:
+          (mergedOnboarding['business_data']
+              as Map<String, dynamic>?)?['business_reference'],
+      personalData: mergedOnboarding['personal_data'],
+      businessData: mergedOnboarding['business_data'],
+      branchesData: mergedOnboarding['branches_data'],
+    );
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => nextScreen),
+    );
+  }
+
+  void _showMessage(BuildContext context, String message) {
+    SuccessDialog.showCenteredDialog(
+      context: context,
+      title: 'Message',
+      message: message,
+      icon: Icons.error_outline,
+      iconColor: errorRed,
+    );
   }
 }

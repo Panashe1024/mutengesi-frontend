@@ -164,7 +164,7 @@ class _StepIndicatorState extends State<StepIndicator>
                                     boxShadow: isCompletedAuthStep
                                         ? [
                                             BoxShadow(
-                                              color: successGreen.withOpacity(0.28),
+                                              color: successGreen.withValues(alpha: 0.28),
                                               blurRadius: 10,
                                               offset: const Offset(0, 4),
                                             ),
@@ -172,7 +172,7 @@ class _StepIndicatorState extends State<StepIndicator>
                                         : isActive
                                             ? [
                                                 BoxShadow(
-                                                  color: vibrantOrange.withOpacity(0.16),
+                                                  color: vibrantOrange.withValues(alpha: 0.16),
                                                   blurRadius: 10,
                                                   offset: const Offset(0, 4),
                                                 ),

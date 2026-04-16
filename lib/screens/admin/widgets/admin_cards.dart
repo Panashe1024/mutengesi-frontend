@@ -130,7 +130,7 @@ class FancyStatCard extends StatelessWidget {
                 width: 90,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: accent.withOpacity(0.10),
+                  color: accent.withValues(alpha: 0.10),
                 ),
               ),
             ),
@@ -142,7 +142,7 @@ class FancyStatCard extends StatelessWidget {
                 width: 110,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: deepPurple.withOpacity(0.06),
+                  color: deepPurple.withValues(alpha: 0.06),
                 ),
               ),
             ),
@@ -154,7 +154,7 @@ class FancyStatCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
                     gradient: LinearGradient(
-                      colors: [accent.withOpacity(0.9), deepPurple.withOpacity(0.85)],
+                      colors: [accent.withValues(alpha: 0.9), deepPurple.withValues(alpha: 0.85)],
                     ),
                   ),
                   child: Icon(icon, color: Colors.white),
@@ -258,7 +258,7 @@ class AddButton extends StatelessWidget {
         gradient: const LinearGradient(colors: [vibrantOrange, deepPurple]),
         boxShadow: [
           BoxShadow(
-            color: deepPurple.withOpacity(0.18),
+            color: deepPurple.withValues(alpha: 0.18),
             blurRadius: 18,
             offset: const Offset(0, 10),
           ),

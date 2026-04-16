@@ -6,6 +6,7 @@ import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
 import '../../services/auth_storage.dart';
 import '../../constants/dialog.dart';
+import '../home_screen.dart';
 import '../../screens/onboarding/personal_details_screen.dart';
 import '../../screens/onboarding/onboarding_router.dart'; // for router, but fallback exists
 import '../../widgets/auth_footer.dart';
@@ -30,6 +31,7 @@ class OtpVerificationScreen extends StatefulWidget {
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     with SingleTickerProviderStateMixin {
+  final AuthService _authService = AuthService();
   final TextEditingController _otpController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
@@ -106,7 +108,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
 
     setState(() => _isLoading = true);
 
-    final result = await AuthService().verifyOtp(
+    final result = await _authService.verifyOtp(
       email: widget.email,
       otp: _otpController.text.trim(),
     );
@@ -116,6 +118,28 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
 
     if (result['success']) {
       _cancelTimer();
+      if (!_authService.isAccountActive(result)) {
+        SuccessDialog.showCenteredDialog(
+          context: context,
+          title: 'Message',
+          message:
+              result['message']?.toString() ??
+              'Your account is inactive and cannot log in right now.',
+          icon: Icons.error_outline,
+          iconColor: errorRed,
+        );
+        return;
+      }
+
+      if (_authService.isRegistrationComplete(result) &&
+          _authService.isAccountActive(result)) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+        );
+        return;
+      }
+
       // Try to use onboarding data if available (for resume flow)
       if (result['data'] != null && result['data']['onboarding'] != null) {
         final onboarding = await AuthStorage.mergeOnboardingDrafts(
@@ -160,7 +184,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
   Future<void> _resendOtp() async {
     setState(() => _isResendLoading = true);
 
-    final result = await AuthService().resendOtp(email: widget.email);
+    final result = await _authService.resendOtp(email: widget.email);
 
     if (!mounted) return;
     setState(() => _isResendLoading = false);
@@ -221,7 +245,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
               ),
             ),
           ),
-          const Positioned.fill(child: AppTextureOverlay()),
+          const Positioned.fill(
+            child: AppTextureOverlay(
+              opacity: 0.28,
+              minIconAlpha: 0.34,
+              maxIconAlpha: 0.58,
+            ),
+          ),
           SafeArea(
             bottom: false,
             child: Column(

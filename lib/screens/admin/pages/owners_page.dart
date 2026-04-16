@@ -241,8 +241,8 @@ class _OwnersTable extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              deepPurple.withOpacity(0.05),
-              vibrantOrange.withOpacity(0.04),
+              deepPurple.withValues(alpha: 0.05),
+              vibrantOrange.withValues(alpha: 0.04),
               Colors.white,
             ],
           ),
@@ -251,7 +251,7 @@ class _OwnersTable extends StatelessWidget {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: rows.length,
-          separatorBuilder: (_, __) => Divider(height: 1, color: Colors.black.withOpacity(0.06)),
+          separatorBuilder: (_, __) => Divider(height: 1, color: Colors.black.withValues(alpha: 0.06)),
           itemBuilder: (_, i) {
             final o = rows[i];
             final name = (o['name'] ?? '-').toString();
@@ -271,11 +271,11 @@ class _OwnersTable extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.90),
-                        border: Border.all(color: Colors.black.withOpacity(0.06)),
+                        color: Colors.white.withValues(alpha: 0.90),
+                        border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.06),
+                            color: Colors.black.withValues(alpha: 0.06),
                             blurRadius: 16,
                             offset: const Offset(0, 8),
                           ),
@@ -446,7 +446,7 @@ class _InfoLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: deepPurple.withOpacity(0.9)),
+        Icon(icon, size: 16, color: deepPurple.withValues(alpha: 0.9)),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -472,8 +472,8 @@ class _SmallPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: color.withOpacity(0.10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Row(
         children: [
@@ -504,11 +504,11 @@ class _FloatingBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: veryDarkPurple.withOpacity(0.10),
-        border: Border.all(color: veryDarkPurple.withOpacity(0.18)),
+        color: veryDarkPurple.withValues(alpha: 0.10),
+        border: Border.all(color: veryDarkPurple.withValues(alpha: 0.18)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
+            color: Colors.black.withValues(alpha: 0.08),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -545,7 +545,7 @@ class _OwnerAvatar extends StatelessWidget {
 
     return CircleAvatar(
       radius: size / 2,
-      backgroundColor: deepPurple.withOpacity(0.12),
+      backgroundColor: deepPurple.withValues(alpha: 0.12),
       backgroundImage: img,
       child: img == null
           ? Icon(gender == 'female' ? femaleIcon : maleIcon, color: deepPurple, size: size * 0.52)
@@ -566,8 +566,8 @@ class _GenderPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: color.withOpacity(0.10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Text(
         gender,
@@ -588,8 +588,8 @@ class _Pill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: color.withOpacity(0.10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Text(
         value,
@@ -695,8 +695,8 @@ class _SummaryRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            color: deepPurple.withOpacity(0.08),
-            border: Border.all(color: deepPurple.withOpacity(0.14)),
+            color: deepPurple.withValues(alpha: 0.08),
+            border: Border.all(color: deepPurple.withValues(alpha: 0.14)),
           ),
           child: Text(
             '$filtered / $total',

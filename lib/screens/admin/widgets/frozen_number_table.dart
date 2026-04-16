@@ -132,8 +132,8 @@ class _HeaderCell extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(
-          bottom: BorderSide(color: Colors.black.withOpacity(0.06)),
-          right: BorderSide(color: Colors.black.withOpacity(0.06)),
+          bottom: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+          right: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
         ),
       ),
       child: child,
@@ -153,8 +153,8 @@ class _FixedCell extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.black.withOpacity(0.05)),
-          right: BorderSide(color: Colors.black.withOpacity(0.06)),
+          bottom: BorderSide(color: Colors.black.withValues(alpha: 0.05)),
+          right: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
         ),
       ),
       child: child,
@@ -181,7 +181,7 @@ class _HeaderRow extends StatelessWidget {
       height: height,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.black.withOpacity(0.06)),
+          bottom: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
         ),
       ),
       child: Row(
@@ -215,7 +215,7 @@ class _Row extends StatelessWidget {
       height: height,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.black.withOpacity(0.05)),
+          bottom: BorderSide(color: Colors.black.withValues(alpha: 0.05)),
         ),
       ),
       child: Row(
@@ -260,11 +260,11 @@ class _FloatingNumPill extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: veryDarkPurple.withOpacity(0.08),
-        border: Border.all(color: veryDarkPurple.withOpacity(0.18)),
+        color: veryDarkPurple.withValues(alpha: 0.08),
+        border: Border.all(color: veryDarkPurple.withValues(alpha: 0.18)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.06),
+            color: Colors.black.withValues(alpha: 0.06),
             blurRadius: 8,
             offset: const Offset(0, 3),
           )

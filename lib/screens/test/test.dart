@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:mutengesi/constants/api_constants.dart';
 
 class Company {
   final String id;
@@ -35,11 +36,9 @@ class Company {
 }
 
 class CompanyService {
-  static const String baseUrl = 'http://localhost/mutengesi/public/api';
-
   static Future<List<Company>> fetchCompanies() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/companies'));
+      final response = await http.get(Uri.parse(ApiConstants.companies));
       
       if (response.statusCode == 200) {
         final Map<String, dynamic> data = json.decode(response.body);

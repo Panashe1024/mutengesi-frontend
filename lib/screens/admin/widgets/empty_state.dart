@@ -21,8 +21,8 @@ class EmptyState extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        color: deepPurple.withOpacity(0.06),
-        border: Border.all(color: deepPurple.withOpacity(0.15)),
+        color: deepPurple.withValues(alpha: 0.06),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.15)),
       ),
       child: Row(
         children: [
@@ -31,7 +31,7 @@ class EmptyState extends StatelessWidget {
             width: 46,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: vibrantOrange.withOpacity(0.12),
+              color: vibrantOrange.withValues(alpha: 0.12),
             ),
             child: Icon(icon, color: vibrantOrange),
           ),

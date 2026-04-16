@@ -16,7 +16,7 @@ class SuccessDialog {
   }) {
     showDialog(
       context: context,
-      barrierColor: Colors.black.withOpacity(0.65),
+      barrierColor: Colors.black.withValues(alpha: 0.65),
       barrierDismissible: false,
       builder: (BuildContext context) {
         final size = MediaQuery.of(context).size;
@@ -48,7 +48,7 @@ class SuccessDialog {
                             width: 64,
                             height: 64,
                             decoration: BoxDecoration(
-                              color: (iconColor ?? vibrantOrange).withOpacity(0.15),
+                              color: (iconColor ?? vibrantOrange).withValues(alpha: 0.15),
                               shape: BoxShape.circle,
                             ),
                             child: Icon(
