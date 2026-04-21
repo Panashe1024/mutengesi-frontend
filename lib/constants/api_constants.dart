@@ -20,7 +20,13 @@ class ApiConstants {
   static const String onboardingBranches = '$baseUrl/onboarding/branches';
   static const String onboardingConfirm = '$baseUrl/onboarding/confirm';
   static const String companies = '$baseUrl/companies';
+  static const String productCategories = '$baseUrl/product-categories';
+  static const String productUnits = '$baseUrl/product-units';
+  static const String productBrands = '$baseUrl/product-brands';
+  static const String products = '$baseUrl/products';
 
-  static const String countryCities = 'https://countriesnow.space/api/v0.1/countries/cities';
-  static const String countryCitiesQuery = 'https://countriesnow.space/api/v0.1/countries/cities/q';
+  static const String countryCities =
+      'https://countriesnow.space/api/v0.1/countries/cities';
+  static const String countryCitiesQuery =
+      'https://countriesnow.space/api/v0.1/countries/cities/q';
 }

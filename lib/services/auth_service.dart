@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
@@ -609,7 +610,12 @@ class AuthService {
     try {
       final response = await request();
       return _handleResponse(response);
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('[AuthService] Request exception: $error');
+      debugPrintStack(
+        label: '[AuthService] Request exception stack trace',
+        stackTrace: stackTrace,
+      );
       return {
         'success': false,
         'message': 'Request failed. Please try again.',
@@ -654,6 +660,12 @@ class AuthService {
           _extractMessage(json) ??
           'Request failed with status ${response.statusCode}.';
 
+      _logFailedResponse(
+        response: response,
+        rawBody: rawBody,
+        resolvedMessage: message,
+      );
+
       return {
         'success': false,
         'data': json['data'],
@@ -673,13 +685,19 @@ class AuthService {
         'statusCode': response.statusCode,
         'rawBody': rawBody,
       };
-    } catch (e) {
+    } catch (error, stackTrace) {
+      final message = _formatUnexpectedResponseMessage(response, rawBody);
+      _logFailedResponse(
+        response: response,
+        rawBody: rawBody,
+        resolvedMessage: message,
+        parseError: error,
+        stackTrace: stackTrace,
+      );
       return {
         'success': false,
         'data': null,
-        'message': rawBody.isNotEmpty
-            ? rawBody
-            : 'Network error or invalid response',
+        'message': message,
         'errors': {},
         'needs_verification': _needsVerification(
           const {},
@@ -696,6 +714,60 @@ class AuthService {
         'rawBody': rawBody,
       };
     }
+  }
+
+  String _formatUnexpectedResponseMessage(
+    http.Response response,
+    String rawBody,
+  ) {
+    if (_looksLikeHtmlResponse(rawBody)) {
+      return 'The server returned an HTML page instead of a login response. Check the API/server and see the debug logs for details.';
+    }
+
+    if (rawBody.isNotEmpty) {
+      return rawBody;
+    }
+
+    return 'Network error or invalid response';
+  }
+
+  bool _looksLikeHtmlResponse(String value) {
+    final normalized = value.trimLeft().toLowerCase();
+    return normalized.startsWith('<!doctype html') ||
+        normalized.startsWith('<html') ||
+        normalized.contains('<body') ||
+        normalized.contains('</html>');
+  }
+
+  void _logFailedResponse({
+    required http.Response response,
+    required String rawBody,
+    required String resolvedMessage,
+    Object? parseError,
+    StackTrace? stackTrace,
+  }) {
+    debugPrint('[AuthService] Request failed');
+    debugPrint('[AuthService] URL: ${response.request?.url}');
+    debugPrint('[AuthService] Status: ${response.statusCode}');
+    debugPrint(
+      '[AuthService] Content-Type: ${response.headers['content-type'] ?? 'unknown'}',
+    );
+    if (parseError != null) {
+      debugPrint('[AuthService] Parse error: $parseError');
+      if (stackTrace != null) {
+        debugPrintStack(
+          label: '[AuthService] Response parse stack trace',
+          stackTrace: stackTrace,
+        );
+      }
+    }
+    debugPrint('[AuthService] Resolved message: $resolvedMessage');
+    debugPrint('[AuthService] Body preview: ${_truncateForLog(rawBody)}');
+  }
+
+  String _truncateForLog(String value, {int maxLength = 1600}) {
+    if (value.length <= maxLength) return value;
+    return '${value.substring(0, maxLength)}...';
   }
 
   bool? _extractStatusFlag(

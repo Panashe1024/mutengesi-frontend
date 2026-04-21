@@ -5,6 +5,7 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   file_selector_linux
   flutter_barcode_sdk
+  flutter_onnxruntime
   flutter_secure_storage_linux
 )
 

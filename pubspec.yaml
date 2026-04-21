@@ -45,6 +45,11 @@ dependencies:
   image_picker_platform_interface: ^2.11.0
   camera: ^0.11.4
   camera_platform_interface: ^2.12.0
+  flutter_map: ^8.2.1
+  latlong2: ^0.9.1
+  table_calendar: ^3.2.0
+  crop_image: ^1.0.17
+  image_background_remover: ^2.0.0
   camera_windows:
     git:
       url: https://github.com/yushulx/flutter_camera_windows.git

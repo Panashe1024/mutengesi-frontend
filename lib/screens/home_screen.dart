@@ -3,18 +3,25 @@ import 'dart:async';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:table_calendar/table_calendar.dart';
 
 import '../constants/colors.dart';
+import '../models/product_catalog_models.dart';
 import '../services/auth_service.dart';
 import '../services/bluetooth_barcode_bridge_service.dart';
+import '../services/product_catalog_service.dart';
 import '../services/scan_sound_service.dart';
 import '../widgets/app_texture_overlay.dart';
 import 'barcode_scanner_screen.dart';
 import 'desktop_barcode_input_screen.dart';
 import 'login/login.dart';
+import 'product_camera_capture_screen.dart';
+import 'product_image_focus_crop_screen.dart';
 
 enum HomeSection {
   overview,
@@ -83,6 +90,20 @@ class _BranchData {
   final Color color;
 }
 
+class _MapBranchPoint {
+  const _MapBranchPoint({
+    required this.name,
+    required this.city,
+    required this.position,
+    required this.color,
+  });
+
+  final String name;
+  final String city;
+  final LatLng position;
+  final Color color;
+}
+
 class _BusinessData {
   const _BusinessData({
     required this.name,
@@ -99,12 +120,14 @@ class _BusinessData {
 
 class _CalendarEventData {
   const _CalendarEventData({
+    required this.date,
     required this.time,
     required this.title,
     required this.place,
     required this.color,
   });
 
+  final DateTime date;
   final String time;
   final String title;
   final String place;
@@ -131,6 +154,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const LatLng _campaignMapCenter = LatLng(-19.0, 30.0);
+  static const double _campaignMapZoom = 5.8;
+
   HomeSection section = HomeSection.overview;
   bool productsOpen = false;
   bool? collapsedOverride;
@@ -138,9 +164,12 @@ class _HomeScreenState extends State<HomeScreen> {
   String salesWindow = 'Today';
   String currentBranch = 'Harare CBD';
   bool salesAnalysisHover = false;
-  int selectedCalendarEvent = 0;
+  late DateTime _selectedCalendarDate;
+  late DateTime _calendarMonth;
   late final List<_CalendarEventData> calendarEvents;
   final ImagePicker _imagePicker = ImagePicker();
+  final MapController _campaignMapController = MapController();
+  final ProductCatalogService _productCatalogService = ProductCatalogService();
   final BluetoothBarcodeBridgeService _bluetoothBridge =
       BluetoothBarcodeBridgeService.instance;
   final TextEditingController _productNameController = TextEditingController();
@@ -153,10 +182,28 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<String>? _bridgeBarcodeSubscription;
   Uint8List? _productPhotoBytes;
   String? _productPhotoLabel;
-  String? _selectedCategory = 'Groceries';
+  ProductBranchOption? _selectedProductBranch;
+  ProductLookupOption? _selectedCategoryOption;
+  ProductLookupOption? _selectedBrandOption;
+  ProductLookupOption? _selectedUnitOption;
   BluetoothBridgeState _bridgeState = BluetoothBridgeState.unsupported();
   List<BluetoothBridgePeer> _bridgePeers = const <BluetoothBridgePeer>[];
+  List<ProductBranchOption> _productBranchOptions =
+      const <ProductBranchOption>[];
+  List<ProductLookupOption> _categoryOptions = const <ProductLookupOption>[];
+  List<ProductLookupOption> _brandOptions = const <ProductLookupOption>[];
+  List<ProductLookupOption> _unitOptions = const <ProductLookupOption>[];
+  Map<String, List<String>> _productFieldErrors =
+      const <String, List<String>>{};
+  String? _productRegisterNotice;
+  bool _lastProductActionSucceeded = false;
   bool _isLoadingBridgePeers = false;
+  bool _isLoadingProductContext = false;
+  bool _isLoadingProductLookups = false;
+  bool _isSubmittingProduct = false;
+  bool _isCreatingCategory = false;
+  bool _isCreatingBrand = false;
+  bool _isCreatingUnit = false;
   bool _isRunningBridgeAction = false;
   String? _selectedBridgeAddress;
   String? _lastMobileBridgeBarcode;
@@ -165,16 +212,10 @@ class _HomeScreenState extends State<HomeScreen> {
   ScanSoundType _scanSoundType = ScanSoundType.click;
   bool _isLoadingScanSoundSettings = true;
   bool _isSavingScanSoundSettings = false;
-  final List<String> _productCategories = const [
-    'Groceries',
-    'Beverages',
-    'Household',
-    'Personal Care',
-    'Electronics',
-    'Office Supplies',
-    'Pharmacy',
-    'Other',
-  ];
+  bool _showAllMapLabels = false;
+  String? _hoveredMapPointName;
+  bool _isDraggingCampaignMap = false;
+  DateTime? _hoveredCalendarDate;
 
   final metrics = const [
     _MetricData(
@@ -257,6 +298,33 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   ];
 
+  final branchMapPoints = const [
+    _MapBranchPoint(
+      name: 'Harare CBD',
+      city: 'Harare',
+      position: LatLng(-17.8292, 31.0522),
+      color: vibrantOrange,
+    ),
+    _MapBranchPoint(
+      name: 'Bulawayo Main',
+      city: 'Bulawayo',
+      position: LatLng(-20.1325, 28.6265),
+      color: deepPurple,
+    ),
+    _MapBranchPoint(
+      name: 'Mutare East',
+      city: 'Mutare',
+      position: LatLng(-18.9707, 32.6709),
+      color: successGreen,
+    ),
+    _MapBranchPoint(
+      name: 'Gweru Central',
+      city: 'Gweru',
+      position: LatLng(-19.4553, 29.8170),
+      color: warningOrange,
+    ),
+  ];
+
   final businesses = const [
     _BusinessData(
       name: 'Mutengesi Traders',
@@ -312,20 +380,26 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    final today = DateUtils.dateOnly(DateTime.now());
+    _selectedCalendarDate = today;
+    _calendarMonth = DateTime(today.year, today.month);
     calendarEvents = [
-      const _CalendarEventData(
+      _CalendarEventData(
+        date: today,
         time: '09:00 AM',
         title: 'Cash-up and POS audit',
         place: 'Harare CBD',
         color: deepPurple,
       ),
-      const _CalendarEventData(
+      _CalendarEventData(
+        date: today.add(const Duration(days: 1)),
         time: '11:00 AM',
         title: 'Supplier dispatch review',
         place: 'Bulawayo Main',
         color: warningOrange,
       ),
-      const _CalendarEventData(
+      _CalendarEventData(
+        date: today.add(const Duration(days: 3)),
         time: '02:00 PM',
         title: 'Branch sales sync',
         place: 'Mutare East',
@@ -340,6 +414,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     unawaited(_loadScanSoundSettings());
     unawaited(_initializeBluetoothBridge());
+    unawaited(_initializeProductRegister());
   }
 
   Future<void> logout() async {
@@ -429,6 +504,12 @@ class _HomeScreenState extends State<HomeScreen> {
         defaultTargetPlatform == TargetPlatform.windows;
   }
 
+  bool get _supportsFocusedProductCamera {
+    if (kIsWeb) return false;
+    return defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+  }
+
   bool get _isDesktopLikePlatform {
     if (kIsWeb) return true;
     return defaultTargetPlatform == TargetPlatform.windows ||
@@ -446,7 +527,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String get _pictureFieldHint => _supportsNativeCameraCapture
-      ? 'Tap to choose camera or gallery'
+      ? (_supportsFocusedProductCamera
+            ? 'Tap to use the focus camera or gallery'
+            : 'Tap to choose camera or gallery')
       : 'Tap to choose an image from this device';
 
   Future<void> _initializeBluetoothBridge() async {
@@ -484,6 +567,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _lastDesktopBridgeBarcode = barcode;
       if (_isDesktopLikePlatform) {
         _barcodeController.text = barcode;
+        _productFieldErrors = _withoutProductErrors(const ['barcode']);
       }
     });
 
@@ -500,6 +584,447 @@ class _HomeScreenState extends State<HomeScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _showProductActionDialog({
+    required String title,
+    required String message,
+    bool success = true,
+  }) async {
+    if (!mounted || message.trim().isEmpty) return;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final accent = success ? successGreen : warningOrange;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  success
+                      ? Icons.check_circle_rounded
+                      : Icons.info_outline_rounded,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.poppins(
+                    color: veryDarkPurple,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            message,
+            style: GoogleFonts.inter(
+              color: veryDarkPurple.withValues(alpha: 0.68),
+              height: 1.45,
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              style: FilledButton.styleFrom(
+                backgroundColor: deepPurple,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Text(
+                'OK',
+                style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  List<_BranchData> get _branchMenuItems {
+    if (_productBranchOptions.isEmpty) {
+      return branches;
+    }
+
+    return List<_BranchData>.generate(_productBranchOptions.length, (index) {
+      final branch = _productBranchOptions[index];
+      return _BranchData(
+        name: branch.name,
+        business: branch.businessName?.trim().isNotEmpty == true
+            ? branch.businessName!.trim()
+            : 'Branch #${branch.id}',
+        totalSales: '',
+        region: '',
+        color: _branchAccentForIndex(index),
+      );
+    });
+  }
+
+  bool get _isCreatingAnyProductLookup =>
+      _isCreatingCategory || _isCreatingBrand || _isCreatingUnit;
+
+  Color _branchAccentForIndex(int index) {
+    const palette = <Color>[
+      vibrantOrange,
+      deepPurple,
+      successGreen,
+      warningOrange,
+    ];
+    return palette[index % palette.length];
+  }
+
+  ProductBranchOption? _findProductBranchByName(String name) {
+    final normalized = name.trim().toLowerCase();
+    for (final branch in _productBranchOptions) {
+      if (branch.name.trim().toLowerCase() == normalized) {
+        return branch;
+      }
+    }
+    return null;
+  }
+
+  ProductBranchOption _resolveInitialProductBranch(
+    List<ProductBranchOption> branches,
+  ) {
+    final normalizedCurrent = currentBranch.trim().toLowerCase();
+    ProductBranchOption? currentMatch;
+    for (final branch in branches) {
+      if (branch.name.trim().toLowerCase() == normalizedCurrent) {
+        currentMatch = branch;
+        break;
+      }
+    }
+    return currentMatch ?? branches.first;
+  }
+
+  Future<void> _initializeProductRegister() async {
+    setState(() {
+      _isLoadingProductContext = true;
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = false;
+    });
+
+    final branchResult = await _productCatalogService.fetchBranches();
+    if (!mounted) return;
+
+    final branchOptions = branchResult.data ?? const <ProductBranchOption>[];
+    if (!branchResult.success || branchOptions.isEmpty) {
+      setState(() {
+        _productBranchOptions = const <ProductBranchOption>[];
+        _selectedProductBranch = null;
+        _categoryOptions = const <ProductLookupOption>[];
+        _brandOptions = const <ProductLookupOption>[];
+        _unitOptions = const <ProductLookupOption>[];
+        _isLoadingProductContext = false;
+        _productRegisterNotice = branchResult.message;
+        _lastProductActionSucceeded = false;
+      });
+      return;
+    }
+
+    final initialBranch = _resolveInitialProductBranch(branchOptions);
+    setState(() {
+      _productBranchOptions = branchOptions;
+      _selectedProductBranch = initialBranch;
+      currentBranch = initialBranch.name;
+      _productFieldErrors = _withoutProductErrors(const ['branch_id']);
+      _productRegisterNotice = null;
+    });
+
+    await _loadProductLookupsForBranch(
+      branch: initialBranch,
+      clearSelections: true,
+      keepNotice: true,
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _isLoadingProductContext = false;
+    });
+  }
+
+  Future<void> _loadProductLookupsForBranch({
+    ProductBranchOption? branch,
+    bool clearSelections = false,
+    bool keepNotice = false,
+  }) async {
+    final activeBranch = branch ?? _selectedProductBranch;
+    if (activeBranch == null) return;
+
+    setState(() {
+      _isLoadingProductLookups = true;
+      _productFieldErrors = _withoutProductErrors(const [
+        'category_id',
+        'brand_id',
+        'unit_id',
+        'branch_id',
+      ]);
+      if (clearSelections) {
+        _clearLookupSelections();
+      }
+      if (!keepNotice) {
+        _productRegisterNotice = null;
+        _lastProductActionSucceeded = false;
+      }
+    });
+
+    final results = await Future.wait<dynamic>([
+      _productCatalogService.fetchCategories(branchId: activeBranch.id),
+      _productCatalogService.fetchBrands(branchId: activeBranch.id),
+      _productCatalogService.fetchUnits(branchId: activeBranch.id),
+    ]);
+    if (!mounted) return;
+
+    final categoryResult =
+        results[0] as ProductApiResult<List<ProductLookupOption>>;
+    final brandResult =
+        results[1] as ProductApiResult<List<ProductLookupOption>>;
+    final unitResult =
+        results[2] as ProductApiResult<List<ProductLookupOption>>;
+
+    final nextCategory = _matchLookupById(
+      _selectedCategoryOption?.id,
+      categoryResult.data ?? const <ProductLookupOption>[],
+    );
+    final nextBrand = _matchLookupById(
+      _selectedBrandOption?.id,
+      brandResult.data ?? const <ProductLookupOption>[],
+    );
+    final nextUnit = _matchLookupById(
+      _selectedUnitOption?.id,
+      unitResult.data ?? const <ProductLookupOption>[],
+    );
+
+    final failedMessages = <String>[
+      if (!categoryResult.success) categoryResult.message,
+      if (!brandResult.success) brandResult.message,
+      if (!unitResult.success) unitResult.message,
+    ].where((message) => message.trim().isNotEmpty).toList();
+
+    setState(() {
+      _categoryOptions = categoryResult.data ?? const <ProductLookupOption>[];
+      _brandOptions = brandResult.data ?? const <ProductLookupOption>[];
+      _unitOptions = unitResult.data ?? const <ProductLookupOption>[];
+      _selectedCategoryOption = nextCategory;
+      _selectedBrandOption = nextBrand;
+      _selectedUnitOption = nextUnit;
+      _brandController.text = nextBrand?.displayLabel ?? '';
+      _unitController.text = nextUnit?.displayLabel ?? '';
+      _isLoadingProductLookups = false;
+      if (failedMessages.isNotEmpty) {
+        _productRegisterNotice = failedMessages.join('\n');
+        _lastProductActionSucceeded = false;
+      } else if (!keepNotice) {
+        _productRegisterNotice = null;
+      }
+    });
+  }
+
+  ProductLookupOption? _matchLookupById(
+    int? id,
+    List<ProductLookupOption> options,
+  ) {
+    if (id == null) return null;
+    for (final option in options) {
+      if (option.id == id) {
+        return option;
+      }
+    }
+    return null;
+  }
+
+  void _clearLookupSelections() {
+    _selectedCategoryOption = null;
+    _selectedBrandOption = null;
+    _selectedUnitOption = null;
+    _brandController.clear();
+    _unitController.clear();
+  }
+
+  Map<String, List<String>> _withoutProductErrors(Iterable<String> keys) {
+    if (_productFieldErrors.isEmpty) {
+      return const <String, List<String>>{};
+    }
+
+    final next = <String, List<String>>{};
+    for (final entry in _productFieldErrors.entries) {
+      if (!keys.contains(entry.key)) {
+        next[entry.key] = List<String>.from(entry.value);
+      }
+    }
+    return next;
+  }
+
+  void _clearProductFieldError(String key) {
+    if (!_productFieldErrors.containsKey(key)) return;
+    setState(() {
+      _productFieldErrors = _withoutProductErrors(<String>[key]);
+    });
+  }
+
+  String? _productErrorText(String key) {
+    final errors = _productFieldErrors[key];
+    if (errors == null || errors.isEmpty) return null;
+    return errors.first;
+  }
+
+  void _clearProductInputFields({bool clearLookups = true}) {
+    _productNameController.clear();
+    _barcodeController.clear();
+    _skuController.clear();
+    _descriptionController.clear();
+    _productPhotoBytes = null;
+    _productPhotoLabel = null;
+    if (clearLookups) {
+      _clearLookupSelections();
+    }
+  }
+
+  void _resetProductRegisterForm() {
+    setState(() {
+      _clearProductInputFields(clearLookups: true);
+      _productFieldErrors = const <String, List<String>>{};
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = false;
+    });
+  }
+
+  Future<void> _handleProductBranchSelection(ProductBranchOption branch) async {
+    if (_selectedProductBranch?.id == branch.id) return;
+
+    setState(() {
+      _selectedProductBranch = branch;
+      currentBranch = branch.name;
+      _clearProductInputFields(clearLookups: true);
+      _productFieldErrors = _withoutProductErrors(const [
+        'branch_id',
+        'category_id',
+        'brand_id',
+        'unit_id',
+      ]);
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = false;
+    });
+
+    await _loadProductLookupsForBranch(branch: branch, clearSelections: true);
+  }
+
+  Future<void> _pickProductBranch() async {
+    if (_isLoadingProductContext || _productBranchOptions.isEmpty) {
+      _showTransientMessage(
+        _isLoadingProductContext
+            ? 'Branches are still loading.'
+            : 'No branches are available for this account.',
+      );
+      return;
+    }
+
+    final selectedBranch =
+        await _showSelectableOptionSheet<ProductBranchOption>(
+          searchHint: 'Search branch',
+          options: _productBranchOptions,
+          currentValue: _selectedProductBranch?.displayLabel ?? '',
+          enableSearch: false,
+          itemLabelBuilder: (branch) => branch.displayLabel,
+          itemSearchLabelBuilder: (branch) => branch.displayLabel,
+        );
+
+    if (selectedBranch == null) return;
+    await _handleProductBranchSelection(selectedBranch);
+  }
+
+  Future<void> _submitProduct() async {
+    final branch = _selectedProductBranch;
+    final category = _selectedCategoryOption;
+    final unit = _selectedUnitOption;
+    final name = _productNameController.text.trim();
+    final barcode = _barcodeController.text.trim();
+    final sku = _skuController.text.trim();
+    final description = _descriptionController.text.trim();
+
+    final localErrors = <String, List<String>>{};
+    if (branch == null) {
+      localErrors['branch_id'] = <String>['Select a branch.'];
+    }
+    if (name.isEmpty) {
+      localErrors['name'] = <String>['Enter a product name.'];
+    }
+    if (category == null) {
+      localErrors['category_id'] = <String>['Select a category.'];
+    }
+    if (unit == null) {
+      localErrors['unit_id'] = <String>['Select a unit of measure.'];
+    }
+
+    if (localErrors.isNotEmpty) {
+      setState(() {
+        _productFieldErrors = localErrors;
+        _productRegisterNotice = 'Complete the required fields and try again.';
+        _lastProductActionSucceeded = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _isSubmittingProduct = true;
+      _productFieldErrors = const <String, List<String>>{};
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = false;
+    });
+
+    final result = await _productCatalogService.createProduct(
+      branchId: branch!.id,
+      categoryId: category!.id,
+      unitId: unit!.id,
+      brandId: _selectedBrandOption?.id,
+      name: name,
+      sku: sku.isEmpty ? null : sku,
+      barcode: barcode.isEmpty ? null : barcode,
+      description: description.isEmpty ? null : description,
+    );
+    if (!mounted) return;
+
+    if (result.success && result.data != null) {
+      setState(() {
+        _isSubmittingProduct = false;
+        _productRegisterNotice = null;
+        _lastProductActionSucceeded = true;
+        _clearProductInputFields(clearLookups: true);
+      });
+      await _showProductActionDialog(
+        title: 'Product added successfully',
+        message: result.message,
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmittingProduct = false;
+      _productFieldErrors = result.errors;
+      _productRegisterNotice = result.message;
+      _lastProductActionSucceeded = false;
+    });
+    _showTransientMessage(result.message);
+  }
+
   String _desktopReceiverErrorMessage(String? message) {
     final text = message?.trim();
     if (text == null || text.isEmpty) {
@@ -513,6 +1038,637 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return text;
+  }
+
+  void _zoomCampaignMap(double delta) {
+    final camera = _campaignMapController.camera;
+    final targetZoom = (camera.zoom + delta).clamp(4.0, 18.0).toDouble();
+    _campaignMapController.move(camera.center, targetZoom);
+  }
+
+  void _resetCampaignMap() {
+    _campaignMapController.move(_campaignMapCenter, _campaignMapZoom);
+    setState(() {
+      _hoveredMapPointName = null;
+      _showAllMapLabels = false;
+    });
+  }
+
+  List<_CalendarEventData> _eventsForDate(DateTime date) {
+    final selectedDate = DateUtils.dateOnly(date);
+    final events = calendarEvents
+        .where((event) => DateUtils.isSameDay(event.date, selectedDate))
+        .toList();
+    events.sort((a, b) => _timeIndex(a.time).compareTo(_timeIndex(b.time)));
+    return events;
+  }
+
+  int _eventCountForDate(DateTime date) => _eventsForDate(date).length;
+
+  int _timeIndex(String time) {
+    const times = ['09:00 AM', '11:00 AM', '02:00 PM', '04:00 PM'];
+    final index = times.indexOf(time);
+    return index >= 0 ? index : times.length;
+  }
+
+  // ignore: unused_element
+  DateTime _calendarGridStart() {
+    final firstOfMonth = DateTime(_calendarMonth.year, _calendarMonth.month);
+    final daysFromSunday = firstOfMonth.weekday % 7;
+    return DateUtils.dateOnly(
+      firstOfMonth.subtract(Duration(days: daysFromSunday)),
+    );
+  }
+
+  String _calendarMonthLabel(DateTime date) {
+    const monthNames = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return '${monthNames[date.month - 1]} ${date.year}';
+  }
+
+  String _calendarShortDateLabel(DateTime date) {
+    const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${weekdays[date.weekday % 7]}, ${date.day} ${months[date.month - 1]}';
+  }
+
+  String _calendarLongDateLabel(DateTime date) {
+    const weekdays = [
+      'Sunday',
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+    ];
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return '${weekdays[date.weekday % 7]}, ${months[date.month - 1]} ${date.day}';
+  }
+
+  void _jumpToCalendarDate(DateTime date) {
+    final normalized = DateUtils.dateOnly(date);
+    setState(() {
+      _selectedCalendarDate = normalized;
+      _calendarMonth = DateTime(normalized.year, normalized.month);
+      _hoveredCalendarDate = null;
+    });
+  }
+
+  Future<void> _pickFutureCalendarDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final lastDay = DateTime(today.year + 5, 12, 31);
+    final initialDate = _selectedCalendarDate.isBefore(today)
+        ? today
+        : _selectedCalendarDate;
+    DateTime focusedDay = DateTime(initialDate.year, initialDate.month);
+    DateTime pickedDay = initialDate;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final previewEvents = _eventsForDate(pickedDay);
+            final previewEvent = previewEvents.isEmpty
+                ? null
+                : previewEvents.first;
+            final canGoPrevious =
+                focusedDay.year > today.year || focusedDay.month > today.month;
+
+            void selectDate(DateTime date) {
+              final normalized = DateUtils.dateOnly(date);
+              setSheetState(() {
+                pickedDay = normalized;
+                focusedDay = DateTime(normalized.year, normalized.month);
+              });
+            }
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+              child: SafeArea(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF161D29),
+                    borderRadius: BorderRadius.circular(32),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x26000000),
+                        blurRadius: 30,
+                        offset: Offset(0, 16),
+                      ),
+                    ],
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 48,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Pick Future Date',
+                                    style: GoogleFonts.spaceGrotesk(
+                                      color: Colors.white,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Choose a day, then use it for your next event.',
+                                    style: GoogleFonts.inter(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.62,
+                                      ),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => Navigator.of(sheetContext).pop(),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                color: Colors.white.withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            _calendarShortcutChip(
+                              label: 'Tomorrow',
+                              selected: DateUtils.isSameDay(
+                                pickedDay,
+                                today.add(const Duration(days: 1)),
+                              ),
+                              dark: true,
+                              onTap: () => selectDate(
+                                today.add(const Duration(days: 1)),
+                              ),
+                            ),
+                            _calendarShortcutChip(
+                              label: 'Next 7 days',
+                              selected: DateUtils.isSameDay(
+                                pickedDay,
+                                today.add(const Duration(days: 7)),
+                              ),
+                              dark: true,
+                              onTap: () => selectDate(
+                                today.add(const Duration(days: 7)),
+                              ),
+                            ),
+                            _calendarShortcutChip(
+                              label: 'In 30 days',
+                              selected: DateUtils.isSameDay(
+                                pickedDay,
+                                today.add(const Duration(days: 30)),
+                              ),
+                              dark: true,
+                              onTap: () => selectDate(
+                                today.add(const Duration(days: 30)),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1F2631),
+                            borderRadius: BorderRadius.circular(26),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.05),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  _calendarNavButton(
+                                    icon: Icons.chevron_left_rounded,
+                                    dark: true,
+                                    onTap: canGoPrevious
+                                        ? () {
+                                            setSheetState(() {
+                                              focusedDay = DateTime(
+                                                focusedDay.year,
+                                                focusedDay.month - 1,
+                                              );
+                                            });
+                                          }
+                                        : () {},
+                                  ),
+                                  Expanded(
+                                    child: Center(
+                                      child: Text(
+                                        _calendarMonthLabel(focusedDay),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.spaceGrotesk(
+                                          color: Colors.white,
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  _calendarNavButton(
+                                    icon: Icons.chevron_right_rounded,
+                                    dark: true,
+                                    onTap: () {
+                                      setSheetState(() {
+                                        focusedDay = DateTime(
+                                          focusedDay.year,
+                                          focusedDay.month + 1,
+                                        );
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              TableCalendar<_CalendarEventData>(
+                                firstDay: DateTime(today.year - 1, 1, 1),
+                                lastDay: lastDay,
+                                focusedDay: focusedDay,
+                                currentDay: today,
+                                headerVisible: false,
+                                availableCalendarFormats: const {
+                                  CalendarFormat.month: 'Month',
+                                },
+                                calendarFormat: CalendarFormat.month,
+                                availableGestures:
+                                    AvailableGestures.horizontalSwipe,
+                                startingDayOfWeek: StartingDayOfWeek.monday,
+                                rowHeight: 38,
+                                daysOfWeekHeight: 22,
+                                selectedDayPredicate: (day) =>
+                                    isSameDay(day, pickedDay),
+                                enabledDayPredicate: (day) =>
+                                    !day.isBefore(today),
+                                eventLoader: _eventsForDate,
+                                onDaySelected: (selectedDay, _) =>
+                                    selectDate(selectedDay),
+                                onPageChanged: (pageDay) {
+                                  setSheetState(() {
+                                    focusedDay = DateTime(
+                                      pageDay.year,
+                                      pageDay.month,
+                                    );
+                                  });
+                                },
+                                calendarStyle: const CalendarStyle(
+                                  outsideDaysVisible: true,
+                                  isTodayHighlighted: false,
+                                  markersMaxCount: 1,
+                                  cellMargin: EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 4,
+                                  ),
+                                  cellPadding: EdgeInsets.zero,
+                                  defaultDecoration: BoxDecoration(
+                                    color: Colors.transparent,
+                                  ),
+                                  outsideDecoration: BoxDecoration(
+                                    color: Colors.transparent,
+                                  ),
+                                  todayDecoration: BoxDecoration(
+                                    color: Colors.transparent,
+                                  ),
+                                  selectedDecoration: BoxDecoration(
+                                    color: Colors.transparent,
+                                  ),
+                                  disabledDecoration: BoxDecoration(
+                                    color: Colors.transparent,
+                                  ),
+                                ),
+                                daysOfWeekStyle: DaysOfWeekStyle(
+                                  weekdayStyle: GoogleFonts.inter(
+                                    color: Colors.white.withValues(alpha: 0.38),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  weekendStyle: GoogleFonts.inter(
+                                    color: Colors.white.withValues(alpha: 0.38),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                calendarBuilders:
+                                    CalendarBuilders<_CalendarEventData>(
+                                      dowBuilder: (context, day) {
+                                        const labels = [
+                                          'M',
+                                          'T',
+                                          'W',
+                                          'T',
+                                          'F',
+                                          'S',
+                                          'S',
+                                        ];
+                                        return Center(
+                                          child: Text(
+                                            labels[day.weekday - 1],
+                                            style: GoogleFonts.inter(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.36,
+                                              ),
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      defaultBuilder: (context, day, _) =>
+                                          _calendarTableDay(
+                                            day: day,
+                                            mobile: false,
+                                            selected: false,
+                                            today: false,
+                                            outside: false,
+                                            disabled: false,
+                                            eventCount: _eventCountForDate(day),
+                                          ),
+                                      todayBuilder: (context, day, _) =>
+                                          _calendarTableDay(
+                                            day: day,
+                                            mobile: false,
+                                            selected: false,
+                                            today: true,
+                                            outside: false,
+                                            disabled: false,
+                                            eventCount: _eventCountForDate(day),
+                                          ),
+                                      selectedBuilder: (context, day, _) =>
+                                          _calendarTableDay(
+                                            day: day,
+                                            mobile: false,
+                                            selected: true,
+                                            today: DateUtils.isSameDay(
+                                              day,
+                                              today,
+                                            ),
+                                            outside: false,
+                                            disabled: false,
+                                            eventCount: _eventCountForDate(day),
+                                          ),
+                                      outsideBuilder: (context, day, _) =>
+                                          _calendarTableDay(
+                                            day: day,
+                                            mobile: false,
+                                            selected: false,
+                                            today: false,
+                                            outside: true,
+                                            disabled: true,
+                                            eventCount: 0,
+                                          ),
+                                      disabledBuilder: (context, day, _) =>
+                                          _calendarTableDay(
+                                            day: day,
+                                            mobile: false,
+                                            selected: false,
+                                            today: false,
+                                            outside: false,
+                                            disabled: true,
+                                            eventCount: _eventCountForDate(day),
+                                          ),
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF6C447),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(
+                                  Icons.event_available_rounded,
+                                  color: veryDarkPurple,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _calendarShortDateLabel(pickedDay),
+                                      style: GoogleFonts.spaceGrotesk(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      previewEvent == null
+                                          ? 'No events yet for this date.'
+                                          : '${previewEvent.title} at ${previewEvent.time} - ${previewEvent.place}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.inter(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.68,
+                                        ),
+                                        fontSize: 12,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () =>
+                                    Navigator.of(sheetContext).pop(),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: BorderSide(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                ),
+                                child: Text(
+                                  'Cancel',
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: () {
+                                  Navigator.of(sheetContext).pop();
+                                  _jumpToCalendarDate(pickedDay);
+                                },
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF6C447),
+                                  foregroundColor: veryDarkPurple,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                ),
+                                child: Text(
+                                  'Use Date',
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _setHoveredCalendarDate(DateTime? date) {
+    final normalized = date == null ? null : DateUtils.dateOnly(date);
+    if (DateUtils.isSameDay(_hoveredCalendarDate, normalized)) {
+      return;
+    }
+
+    setState(() {
+      _hoveredCalendarDate = normalized;
+    });
+  }
+
+  Widget _buildCalendarHoverDay({
+    required DateTime day,
+    required bool mobile,
+    required bool selected,
+    required bool today,
+    required bool outside,
+    required bool disabled,
+    required int eventCount,
+  }) {
+    final isHovered = DateUtils.isSameDay(_hoveredCalendarDate, day);
+    final content = AnimatedScale(
+      scale: isHovered ? 1.05 : 1,
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+      child: _calendarTableDay(
+        day: day,
+        mobile: mobile,
+        selected: selected,
+        today: today,
+        outside: outside,
+        disabled: disabled,
+        eventCount: eventCount,
+      ),
+    );
+
+    if (mobile || disabled) {
+      return content;
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => _setHoveredCalendarDate(day),
+      onExit: (_) => _setHoveredCalendarDate(null),
+      child: content,
+    );
   }
 
   Future<void> _runBridgeAction(Future<void> Function() action) async {
@@ -620,6 +1776,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showBluetoothConnectionInstructions() async {
     await showDialog<void>(
       context: context,
+      useRootNavigator: true,
       builder: (dialogContext) {
         final isAndroidBridge =
             !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -816,6 +1973,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _bridgeStateSubscription?.cancel();
     _bridgeBarcodeSubscription?.cancel();
     unawaited(_bluetoothBridge.stopPolling());
+    _campaignMapController.dispose();
     _productNameController.dispose();
     _barcodeController.dispose();
     _skuController.dispose();
@@ -839,7 +1997,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
         return Scaffold(
           backgroundColor: const Color(0xFFF2EDE6),
-          drawer: mobile ? Drawer(child: _sidebar(mini: false)) : null,
+          drawer: mobile
+              ? Drawer(
+                  width: 324,
+                  backgroundColor: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: _sidebar(mini: false),
+                    ),
+                  ),
+                )
+              : null,
           body: SafeArea(
             child: Padding(
               padding: EdgeInsets.all(mobile ? 12 : 16),
@@ -868,14 +2038,20 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       Positioned.fill(
                         child: Opacity(
-                          opacity: 0.22,
+                          opacity: 0.3,
                           child: Image.asset(
                             'assets/textures/texture.jpg',
                             fit: BoxFit.cover,
                           ),
                         ),
                       ),
-                      const Positioned.fill(child: AppTextureOverlay()),
+                      const Positioned.fill(
+                        child: AppTextureOverlay(
+                          opacity: 0.28,
+                          minIconAlpha: 0.32,
+                          maxIconAlpha: 0.56,
+                        ),
+                      ),
                       Row(
                         children: [
                           if (!mobile)
@@ -932,6 +2108,8 @@ class _HomeScreenState extends State<HomeScreen> {
     required bool sidebarCollapsed,
     required bool compactDesktop,
   }) {
+    final showSearch = section != HomeSection.register;
+
     return Builder(
       builder: (context) => Row(
         children: [
@@ -946,53 +2124,56 @@ class _HomeScreenState extends State<HomeScreen> {
                 : () => setState(() => collapsedOverride = !sidebarCollapsed),
           ),
           const SizedBox(width: 12),
-          Expanded(
-            child: Container(
-              height: 56,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.search_rounded,
-                    color: veryDarkPurple.withValues(alpha: 0.5),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      compactDesktop ? 'Search' : 'Search task',
-                      style: GoogleFonts.inter(
-                        color: veryDarkPurple.withValues(alpha: 0.38),
-                        fontSize: 14,
-                      ),
+          if (showSearch)
+            Expanded(
+              child: Container(
+                height: 56,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      color: veryDarkPurple.withValues(alpha: 0.5),
                     ),
-                  ),
-                  if (!mobile && !compactDesktop)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF3EEE6),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Text(
-                        'Ctrl F',
+                        compactDesktop ? 'Search' : 'Search task',
                         style: GoogleFonts.inter(
-                          color: veryDarkPurple.withValues(alpha: 0.5),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                          color: veryDarkPurple.withValues(alpha: 0.38),
+                          fontSize: 14,
                         ),
                       ),
                     ),
-                ],
+                    if (!mobile && !compactDesktop)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF3EEE6),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          'Ctrl F',
+                          style: GoogleFonts.inter(
+                            color: veryDarkPurple.withValues(alpha: 0.5),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ),
+            )
+          else
+            const Spacer(),
           const SizedBox(width: 12),
           if (!mobile && !compactDesktop) ...[
             _circleIconButton(icon: Icons.mail_outline_rounded, onTap: () {}),
@@ -1174,15 +2355,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (productsOpen && !mini) ...[
                   const SizedBox(height: 8),
                   _subNavTile(
-                    label: 'Receive',
-                    selected: section == HomeSection.receive,
-                    onTap: () => select(HomeSection.receive),
-                  ),
-                  const SizedBox(height: 8),
-                  _subNavTile(
                     label: 'Register',
                     selected: section == HomeSection.register,
                     onTap: () => select(HomeSection.register),
+                  ),
+                  const SizedBox(height: 8),
+                  _subNavTile(
+                    label: 'Receive',
+                    selected: section == HomeSection.receive,
+                    onTap: () => select(HomeSection.receive),
                   ),
                   const SizedBox(height: 8),
                   _subNavTile(
@@ -1212,15 +2393,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (productsOpen && mini) ...[
                   const SizedBox(height: 8),
                   _miniChildTile(
-                    Icons.move_to_inbox_rounded,
-                    section == HomeSection.receive,
-                    () => select(HomeSection.receive),
-                  ),
-                  const SizedBox(height: 8),
-                  _miniChildTile(
                     Icons.add_box_rounded,
                     section == HomeSection.register,
                     () => select(HomeSection.register),
+                  ),
+                  const SizedBox(height: 8),
+                  _miniChildTile(
+                    Icons.move_to_inbox_rounded,
+                    section == HomeSection.receive,
+                    () => select(HomeSection.receive),
                   ),
                   const SizedBox(height: 8),
                   _miniChildTile(
@@ -1442,6 +2623,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: Text(
                     label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
                       color: activeColor,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
@@ -1490,6 +2673,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: Text(
                     label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
                       color: selected
                           ? veryDarkPurple
@@ -1536,11 +2721,15 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Icon(icon, color: veryDarkPurple.withValues(alpha: 0.55), size: 20),
             const SizedBox(width: 12),
-            Text(
-              label,
-              style: GoogleFonts.inter(
-                color: veryDarkPurple.withValues(alpha: 0.62),
-                fontWeight: FontWeight.w500,
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(
+                  color: veryDarkPurple.withValues(alpha: 0.62),
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -1550,9 +2739,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _branchSelectorCard(bool mini) {
-    final current = branches.firstWhere(
+    final branchItems = _branchMenuItems;
+    final current = branchItems.firstWhere(
       (branch) => branch.name == currentBranch,
-      orElse: () => branches.first,
+      orElse: () => branchItems.first,
     );
 
     return PopupMenuButton<String>(
@@ -1561,8 +2751,14 @@ class _HomeScreenState extends State<HomeScreen> {
       color: Colors.white,
       elevation: 10,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      onSelected: (value) => setState(() => currentBranch = value),
-      itemBuilder: (context) => branches
+      onSelected: (value) {
+        setState(() => currentBranch = value);
+        final branch = _findProductBranchByName(value);
+        if (branch != null) {
+          unawaited(_handleProductBranchSelection(branch));
+        }
+      },
+      itemBuilder: (context) => branchItems
           .map(
             (branch) => PopupMenuItem<String>(
               value: branch.name,
@@ -1666,9 +2862,27 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _worldMapCard({required bool compact}) {
+    final mapControlButtons = <Widget>[
+      _mapControlButton(
+        icon: Icons.add_rounded,
+        label: 'Zoom in',
+        onPressed: () => _zoomCampaignMap(0.7),
+      ),
+      _mapControlButton(
+        icon: Icons.remove_rounded,
+        label: 'Zoom out',
+        onPressed: () => _zoomCampaignMap(-0.7),
+      ),
+      _mapControlButton(
+        icon: Icons.restart_alt_rounded,
+        label: 'Reset map',
+        onPressed: _resetCampaignMap,
+      ),
+      _mapToggleLabelsButton(compact: compact),
+    ];
+
     return Container(
-      height: compact ? 268 : 288,
-      padding: EdgeInsets.all(compact ? 14 : 18),
+      height: compact ? 520 : 450,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
@@ -1681,236 +2895,352 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: compact ? 4 : 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Campaign Reach',
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple.withValues(alpha: 0.42),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '12 country',
-                    style: GoogleFonts.poppins(
-                      color: veryDarkPurple,
-                      fontSize: compact ? 24 : 26,
-                      fontWeight: FontWeight.w700,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: MouseRegion(
+                cursor: _isDraggingCampaignMap
+                    ? SystemMouseCursors.grabbing
+                    : SystemMouseCursors.grab,
+                child: Listener(
+                  onPointerDown: (_) {
+                    if (_isDraggingCampaignMap) return;
+                    setState(() {
+                      _isDraggingCampaignMap = true;
+                    });
+                  },
+                  onPointerUp: (_) {
+                    if (!_isDraggingCampaignMap) return;
+                    setState(() {
+                      _isDraggingCampaignMap = false;
+                    });
+                  },
+                  onPointerCancel: (_) {
+                    if (!_isDraggingCampaignMap) return;
+                    setState(() {
+                      _isDraggingCampaignMap = false;
+                    });
+                  },
+                  child: FlutterMap(
+                    mapController: _campaignMapController,
+                    options: const MapOptions(
+                      initialCenter: _campaignMapCenter,
+                      initialZoom: _campaignMapZoom,
+                      minZoom: 4,
+                      maxZoom: 18,
                     ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.varoti.mutengesi',
+                      ),
+                      MarkerLayer(
+                        markers: branchMapPoints
+                            .map((point) {
+                              final showLabel =
+                                  _showAllMapLabels ||
+                                  _hoveredMapPointName == point.name;
+                              return Marker(
+                                point: point.position,
+                                width: showLabel ? (compact ? 120 : 140) : 56,
+                                height: showLabel ? 92 : 56,
+                                child: MouseRegion(
+                                  onEnter: (_) {
+                                    if (_hoveredMapPointName == point.name) {
+                                      return;
+                                    }
+                                    setState(() {
+                                      _hoveredMapPointName = point.name;
+                                    });
+                                  },
+                                  onExit: (_) {
+                                    if (_hoveredMapPointName != point.name) {
+                                      return;
+                                    }
+                                    setState(() {
+                                      _hoveredMapPointName = null;
+                                    });
+                                  },
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      setState(() {
+                                        _hoveredMapPointName =
+                                            _hoveredMapPointName == point.name
+                                            ? null
+                                            : point.name;
+                                      });
+                                    },
+                                    child: Align(
+                                      alignment: Alignment.bottomCenter,
+                                      child: OverflowBox(
+                                        alignment: Alignment.bottomCenter,
+                                        minWidth: 56,
+                                        maxWidth: compact ? 120 : 140,
+                                        minHeight: 56,
+                                        maxHeight: 92,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            AnimatedSwitcher(
+                                              duration: const Duration(
+                                                milliseconds: 220,
+                                              ),
+                                              switchInCurve:
+                                                  Curves.easeOutQuart,
+                                              switchOutCurve:
+                                                  Curves.easeInQuart,
+                                              transitionBuilder:
+                                                  (child, animation) {
+                                                    final slide = Tween<Offset>(
+                                                      begin: const Offset(
+                                                        0,
+                                                        0.14,
+                                                      ),
+                                                      end: Offset.zero,
+                                                    ).animate(animation);
+                                                    return FadeTransition(
+                                                      opacity: CurvedAnimation(
+                                                        parent: animation,
+                                                        curve: Curves.easeOut,
+                                                      ),
+                                                      child: SlideTransition(
+                                                        position: slide,
+                                                        child: child,
+                                                      ),
+                                                    );
+                                                  },
+                                              layoutBuilder:
+                                                  (
+                                                    currentChild,
+                                                    previousChildren,
+                                                  ) {
+                                                    return Stack(
+                                                      alignment: Alignment
+                                                          .bottomCenter,
+                                                      clipBehavior: Clip.none,
+                                                      children: <Widget>[
+                                                        ...previousChildren,
+                                                        if (currentChild !=
+                                                            null)
+                                                          currentChild,
+                                                      ],
+                                                    );
+                                                  },
+                                              child: showLabel
+                                                  ? Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            bottom: 8,
+                                                          ),
+                                                      child: _mapMarkerLabel(
+                                                        point: point,
+                                                        compact: compact,
+                                                      ),
+                                                    )
+                                                  : const SizedBox(
+                                                      key: ValueKey<String>(
+                                                        'map-label-hidden',
+                                                      ),
+                                                      height: 0,
+                                                    ),
+                                            ),
+                                            _AnimatedMapDot(
+                                              color: point.color,
+                                              active: showLabel,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            })
+                            .toList(growable: false),
+                      ),
+                      RichAttributionWidget(
+                        attributions: const [
+                          TextSourceAttribution('OpenStreetMap contributors'),
+                        ],
+                        showFlutterMapAttribution: false,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'User Reached',
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple.withValues(alpha: 0.42),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '180,807,839 user',
-                    style: GoogleFonts.poppins(
-                      color: veryDarkPurple,
-                      fontSize: compact ? 24 : 26,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Period',
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple.withValues(alpha: 0.42),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '9 month',
-                    style: GoogleFonts.poppins(
-                      color: veryDarkPurple,
-                      fontSize: compact ? 24 : 26,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  'Updated 2s ago',
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple.withValues(alpha: 0.45),
-                    fontSize: 11,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                TextButton.icon(
-                  onPressed: () {},
-                  style: TextButton.styleFrom(
-                    foregroundColor: vibrantOrange,
-                    padding: EdgeInsets.zero,
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    alignment: Alignment.centerLeft,
-                  ),
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: Text(
-                    'Click to refresh',
-                    style: GoogleFonts.inter(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            flex: compact ? 6 : 7,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(22),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFFDFCF8), Color(0xFFF0E9DD)],
                 ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Opacity(
-                        opacity: 0.14,
-                        child: Image.asset(
-                          'assets/textures/texture.jpg',
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ),
-                    Positioned.fill(
-                      child: Icon(
-                        Icons.public_rounded,
-                        size: compact ? 240 : 300,
-                        color: veryDarkPurple.withValues(alpha: 0.06),
-                      ),
-                    ),
-                    Align(
-                      alignment: const Alignment(-0.72, -0.68),
-                      child: _countryCallout(
-                        flagAsset: 'assets/flags/ca.png',
-                        country: 'Canada',
-                        value: '87,142',
-                      ),
-                    ),
-                    Align(
-                      alignment: const Alignment(-0.02, -0.76),
-                      child: _countryCallout(
-                        flagAsset: 'assets/flags/de.png',
-                        country: 'Germany',
-                        value: '90,069',
-                      ),
-                    ),
-                    Align(
-                      alignment: const Alignment(0.64, -0.08),
-                      child: _countryCallout(
-                        flagAsset: 'assets/flags/id.png',
-                        country: 'Indonesia',
-                        value: '120,904',
-                      ),
-                    ),
-                    Align(
-                      alignment: const Alignment(-0.18, 0.56),
-                      child: _countryCallout(
-                        flagAsset: 'assets/flags/uy.png',
-                        country: 'Uruguay',
-                        value: '85,321',
-                      ),
+            ),
+            Positioned(
+              top: 16,
+              left: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x16000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 6),
                     ),
                   ],
                 ),
+                child: Text(
+                  'Branches',
+                  style: GoogleFonts.spaceGrotesk(
+                    color: veryDarkPurple,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    fontSize: compact ? 13 : 15,
+                  ),
+                ),
               ),
             ),
+            Positioned(
+              top: compact ? 64 : 16,
+              left: compact ? 16 : null,
+              right: compact ? null : 16,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x16000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: compact
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children:
+                            mapControlButtons
+                                .expand(
+                                  (button) => [
+                                    button,
+                                    const SizedBox(width: 6),
+                                  ],
+                                )
+                                .toList()
+                              ..removeLast(),
+                      )
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: mapControlButtons,
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _mapMarkerLabel({
+    required _MapBranchPoint point,
+    required bool compact,
+  }) {
+    return Text(
+      key: ValueKey<String>(point.name),
+      point.city,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: GoogleFonts.spaceGrotesk(
+        color: const Color(0xFFF6C447),
+        fontSize: compact ? 13 : 14,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.15,
+        shadows: [
+          Shadow(
+            color: const Color(0xFF0D1726).withValues(alpha: 0.55),
+            blurRadius: 16,
+            offset: const Offset(0, 3),
           ),
+          Shadow(color: Colors.white.withValues(alpha: 0.68), blurRadius: 10),
+          Shadow(color: point.color.withValues(alpha: 0.3), blurRadius: 16),
         ],
       ),
     );
   }
 
-  Widget _countryCallout({
-    required String flagAsset,
-    required String country,
-    required String value,
+  Widget _mapToggleLabelsButton({required bool compact}) {
+    final isActive = _showAllMapLabels;
+
+    if (compact) {
+      return _mapControlButton(
+        icon: isActive
+            ? Icons.visibility_off_rounded
+            : Icons.visibility_rounded,
+        label: isActive ? 'Hide branch names' : 'Show all branch names',
+        onPressed: () {
+          setState(() {
+            _showAllMapLabels = !_showAllMapLabels;
+            if (_showAllMapLabels) {
+              _hoveredMapPointName = null;
+            }
+          });
+        },
+        active: isActive,
+      );
+    }
+
+    return FilledButton.icon(
+      onPressed: () {
+        setState(() {
+          _showAllMapLabels = !_showAllMapLabels;
+          if (_showAllMapLabels) {
+            _hoveredMapPointName = null;
+          }
+        });
+      },
+      style: FilledButton.styleFrom(
+        backgroundColor: isActive
+            ? deepPurple
+            : Colors.white.withValues(alpha: 0.94),
+        foregroundColor: isActive ? Colors.white : deepPurple,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      icon: Icon(
+        isActive ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+        size: 18,
+      ),
+      label: Text(
+        isActive ? 'Hide names' : 'Show all names',
+        style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
+  Widget _mapControlButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    bool active = false,
   }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF31384A),
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x16000000),
-            blurRadius: 14,
-            offset: Offset(0, 8),
-          ),
-        ],
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: active ? deepPurple : const Color(0xFFF9F6F1),
+        foregroundColor: active ? Colors.white : deepPurple,
+        minimumSize: const Size(42, 42),
+        padding: EdgeInsets.zero,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 18,
-            height: 18,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-            ),
-            child: ClipOval(child: Image.asset(flagAsset, fit: BoxFit.cover)),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                country,
-                style: GoogleFonts.inter(
-                  color: Colors.white.withValues(alpha: 0.82),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: GoogleFonts.inter(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+      child: Tooltip(message: label, child: Icon(icon, size: 18)),
     );
   }
 
@@ -2236,6 +3566,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     _calendarCard(mobile: false),
                     const SizedBox(height: 14),
                     _branchesCard(),
+                    const SizedBox(height: 14),
                     _companyStatsCard(),
                   ],
                 ),
@@ -2319,7 +3650,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final compact = screenWidth < 1280;
     final textColor = isHighlighted ? Colors.white : veryDarkPurple;
     final subColor = isHighlighted
-        ? white80
+        ? white90
+        : isBalance
+        ? veryDarkPurple.withValues(alpha: 0.58)
         : veryDarkPurple.withValues(alpha: 0.46);
 
     return Container(
@@ -2330,29 +3663,28 @@ class _HomeScreenState extends State<HomeScreen> {
             ? const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [veryDarkPurple, deepPurple, vibrantOrange],
-              )
-            : isBalance
-            ? const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFFFDFBF7),
-                  Color(0xFFF3E7D8),
-                  Color(0xFFF9F4ED),
-                ],
+                colors: [Color(0xFF20142F), deepPurple, vibrantOrange],
               )
             : null,
         color: isHighlighted
             ? null
             : isBalance
-            ? const Color(0xFFFAF6F0)
+            ? Colors.white
             : Colors.white,
+        border: Border.all(
+          color: isHighlighted
+              ? Colors.white.withValues(alpha: 0.08)
+              : isBalance
+              ? deepPurple.withValues(alpha: 0.1)
+              : deepPurple.withValues(alpha: 0.04),
+        ),
         image: hasTexture
             ? DecorationImage(
                 image: AssetImage('assets/textures/texture.jpg'),
                 fit: BoxFit.cover,
-                opacity: isHighlighted ? 0.18 : 0.15,
+                opacity: isHighlighted
+                    ? (phone ? 0.1 : 0.14)
+                    : (phone ? 0.08 : 0.12),
               )
             : null,
         backgroundBlendMode: hasTexture ? BlendMode.softLight : null,
@@ -2375,7 +3707,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 height: phone ? 38 : 42,
                 decoration: BoxDecoration(
                   color: isHighlighted
-                      ? Colors.white.withValues(alpha: 0.16)
+                      ? Colors.white.withValues(alpha: 0.2)
                       : metric.accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -2415,7 +3747,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
+                      color: Colors.white.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Row(
@@ -2447,6 +3779,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     shape: BoxShape.circle,
                     color: isHighlighted
                         ? Colors.white.withValues(alpha: 0.14)
+                        : isBalance
+                        ? deepPurple.withValues(alpha: 0.06)
                         : const Color(0xFFF3EEE6),
                   ),
                   child: Icon(
@@ -2494,6 +3828,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 decoration: BoxDecoration(
                   color: isHighlighted
                       ? Colors.white.withValues(alpha: 0.12)
+                      : isBalance
+                      ? deepPurple.withValues(alpha: 0.08)
                       : metric.accent.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(999),
                 ),
@@ -2502,7 +3838,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.inter(
-                    color: isHighlighted ? white90 : metric.accent,
+                    color: isHighlighted
+                        ? white90
+                        : isBalance
+                        ? deepPurple
+                        : metric.accent,
                     fontSize: phone ? 9.5 : 10.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2947,31 +4287,51 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _calendarCard({required bool mobile}) {
-    final current = calendarEvents[selectedCalendarEvent];
+    final selectedEvents = _eventsForDate(_selectedCalendarDate);
+    final previewDate = _hoveredCalendarDate ?? _selectedCalendarDate;
+    final previewEvents = _eventsForDate(previewDate);
+    final previewEvent = previewEvents.isEmpty ? null : previewEvents.first;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final calendarFirstDay = DateTime(today.year - 1, 1, 1);
+    final quickFutureDates = <MapEntry<String, DateTime>>[
+      MapEntry('Tomorrow', today.add(const Duration(days: 1))),
+      MapEntry('Next 7 days', today.add(const Duration(days: 7))),
+      MapEntry('In 30 days', today.add(const Duration(days: 30))),
+    ];
+    final previewTitle = _hoveredCalendarDate == null
+        ? 'How to schedule'
+        : _calendarShortDateLabel(previewDate);
+    final previewMessage = _hoveredCalendarDate == null
+        ? 'Pick a future date above, then tap Schedule to save an event for that day.'
+        : previewEvent == null
+        ? 'No events planned for this date yet.'
+        : '${previewEvent.title} at ${previewEvent.time} in ${previewEvent.place}.';
+
     return _panel(
-      title: 'Events Calendar',
-      subtitle: 'Select or schedule a POS event',
-      trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: deepPurple.withValues(alpha: 0.08),
+      title: 'Events',
+      subtitle: 'Plan branch meetings, supplier visits, and stock checks',
+      trailing: Material(
+        color: const Color(0xFF1F2631),
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: _openEventComposer,
           borderRadius: BorderRadius.circular(999),
-        ),
-        child: TextButton.icon(
-          onPressed: _openEventComposer,
-          style: TextButton.styleFrom(
-            foregroundColor: veryDarkPurple,
-            padding: EdgeInsets.zero,
-            minimumSize: Size.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          icon: const Icon(Icons.add_rounded, size: 16),
-          label: Text(
-            'Schedule',
-            style: GoogleFonts.inter(
-              color: veryDarkPurple,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  'Schedule',
+                  style: GoogleFonts.spaceGrotesk(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -2979,79 +4339,458 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Jan, 21 Tuesday',
-            style: GoogleFonts.poppins(
-              color: veryDarkPurple,
-              fontWeight: FontWeight.w700,
-              fontSize: mobile ? 22 : 24,
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.fromLTRB(
+              mobile ? 16 : 20,
+              mobile ? 16 : 20,
+              mobile ? 16 : 20,
+              mobile ? 18 : 20,
             ),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: List.generate(
-              7,
-              (index) => _dayPill(
-                ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][index],
-                ['31', '9', '10', '3', '12', '20', '21'][index],
-                index == 2 || index == 4 || index == 6,
-              ),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1F2631),
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x22000000),
+                  blurRadius: 22,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _calendarNavButton(
+                      icon: Icons.chevron_left_rounded,
+                      dark: true,
+                      onTap: () {
+                        setState(() {
+                          _calendarMonth = DateTime(
+                            _calendarMonth.year,
+                            _calendarMonth.month - 1,
+                          );
+                        });
+                      },
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          _calendarMonthLabel(_calendarMonth),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.spaceGrotesk(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: mobile ? 16 : 18,
+                          ),
+                        ),
+                      ),
+                    ),
+                    _calendarNavButton(
+                      icon: Icons.chevron_right_rounded,
+                      dark: true,
+                      onTap: () {
+                        setState(() {
+                          _calendarMonth = DateTime(
+                            _calendarMonth.year,
+                            _calendarMonth.month + 1,
+                          );
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                TableCalendar<_CalendarEventData>(
+                  firstDay: calendarFirstDay,
+                  lastDay: DateTime(today.year + 5, 12, 31),
+                  focusedDay: _calendarMonth,
+                  currentDay: today,
+                  headerVisible: false,
+                  availableCalendarFormats: const {
+                    CalendarFormat.month: 'Month',
+                  },
+                  calendarFormat: CalendarFormat.month,
+                  availableGestures: AvailableGestures.horizontalSwipe,
+                  startingDayOfWeek: StartingDayOfWeek.monday,
+                  rowHeight: mobile ? 36 : 40,
+                  daysOfWeekHeight: 22,
+                  selectedDayPredicate: (day) =>
+                      isSameDay(day, _selectedCalendarDate),
+                  enabledDayPredicate: (day) => !day.isBefore(today),
+                  eventLoader: _eventsForDate,
+                  onDaySelected: (selectedDay, focusedDay) {
+                    _jumpToCalendarDate(selectedDay);
+                  },
+                  onPageChanged: (focusedDay) {
+                    setState(() {
+                      _calendarMonth = DateTime(
+                        focusedDay.year,
+                        focusedDay.month,
+                      );
+                      _hoveredCalendarDate = null;
+                    });
+                  },
+                  calendarStyle: const CalendarStyle(
+                    outsideDaysVisible: true,
+                    isTodayHighlighted: false,
+                    markersMaxCount: 1,
+                    cellMargin: EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 4,
+                    ),
+                    cellPadding: EdgeInsets.zero,
+                    defaultDecoration: BoxDecoration(color: Colors.transparent),
+                    outsideDecoration: BoxDecoration(color: Colors.transparent),
+                    todayDecoration: BoxDecoration(color: Colors.transparent),
+                    selectedDecoration: BoxDecoration(
+                      color: Colors.transparent,
+                    ),
+                    disabledDecoration: BoxDecoration(
+                      color: Colors.transparent,
+                    ),
+                  ),
+                  daysOfWeekStyle: DaysOfWeekStyle(
+                    weekdayStyle: GoogleFonts.inter(
+                      color: Colors.white.withValues(alpha: 0.38),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    weekendStyle: GoogleFonts.inter(
+                      color: Colors.white.withValues(alpha: 0.38),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  calendarBuilders: CalendarBuilders<_CalendarEventData>(
+                    dowBuilder: (context, day) {
+                      const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+                      final label = labels[day.weekday - 1];
+                      return Center(
+                        child: Text(
+                          label,
+                          style: GoogleFonts.inter(
+                            color: Colors.white.withValues(alpha: 0.36),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      );
+                    },
+                    defaultBuilder: (context, day, focusedDay) =>
+                        _buildCalendarHoverDay(
+                          day: day,
+                          mobile: mobile,
+                          selected: false,
+                          today: false,
+                          outside: false,
+                          disabled: false,
+                          eventCount: _eventCountForDate(day),
+                        ),
+                    todayBuilder: (context, day, focusedDay) =>
+                        _buildCalendarHoverDay(
+                          day: day,
+                          mobile: mobile,
+                          selected: false,
+                          today: true,
+                          outside: false,
+                          disabled: false,
+                          eventCount: _eventCountForDate(day),
+                        ),
+                    selectedBuilder: (context, day, focusedDay) =>
+                        _buildCalendarHoverDay(
+                          day: day,
+                          mobile: mobile,
+                          selected: true,
+                          today: DateUtils.isSameDay(day, today),
+                          outside: false,
+                          disabled: false,
+                          eventCount: _eventCountForDate(day),
+                        ),
+                    outsideBuilder: (context, day, focusedDay) =>
+                        _buildCalendarHoverDay(
+                          day: day,
+                          mobile: mobile,
+                          selected: false,
+                          today: false,
+                          outside: true,
+                          disabled: true,
+                          eventCount: 0,
+                        ),
+                    disabledBuilder: (context, day, focusedDay) =>
+                        _buildCalendarHoverDay(
+                          day: day,
+                          mobile: mobile,
+                          selected: false,
+                          today: false,
+                          outside: false,
+                          disabled: true,
+                          eventCount: _eventCountForDate(day),
+                        ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ...quickFutureDates.map(
+                        (item) => _calendarShortcutChip(
+                          label: item.key,
+                          selected: DateUtils.isSameDay(
+                            _selectedCalendarDate,
+                            item.value,
+                          ),
+                          dark: true,
+                          onTap: () => _jumpToCalendarDate(item.value),
+                        ),
+                      ),
+                      _calendarShortcutChip(
+                        label: mobile ? 'Future' : 'Pick future date',
+                        selected: false,
+                        icon: Icons.calendar_month_rounded,
+                        dark: true,
+                        onTap: _pickFutureCalendarDate,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.touch_app_rounded,
+                      size: 16,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        mobile
+                            ? 'Pick a future date, then tap Schedule to add a new event.'
+                            : 'Hover any future date to preview events, then tap Schedule to add a new one.',
+                        style: GoogleFonts.inter(
+                          color: Colors.white.withValues(alpha: 0.66),
+                          fontSize: 11,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 18),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: EdgeInsets.all(mobile ? 18 : 20),
             decoration: BoxDecoration(
-              color: current.color.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: current.color.withValues(alpha: 0.18)),
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: deepPurple.withValues(alpha: 0.06)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x12000000),
+                  blurRadius: 18,
+                  offset: Offset(0, 10),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  current.title,
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: mobile ? double.infinity : 340,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Agenda',
+                            style: GoogleFonts.spaceGrotesk(
+                              color: veryDarkPurple,
+                              fontWeight: FontWeight.w700,
+                              fontSize: mobile ? 20 : 22,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _calendarLongDateLabel(_selectedCalendarDate),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              color: veryDarkPurple.withValues(alpha: 0.48),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: deepPurple.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        selectedEvents.length == 1
+                            ? '1 event'
+                            : '${selectedEvents.length} events',
+                        style: GoogleFonts.inter(
+                          color: deepPurple,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF6F3ED),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: deepPurple.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          _hoveredCalendarDate == null
+                              ? Icons.info_outline_rounded
+                              : Icons.event_available_rounded,
+                          color: deepPurple,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              previewTitle,
+                              style: GoogleFonts.spaceGrotesk(
+                                color: veryDarkPurple,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              previewMessage,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                color: veryDarkPurple.withValues(alpha: 0.68),
+                                fontSize: 11,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${current.time} - ${current.place}',
-                  style: GoogleFonts.inter(
-                    color: veryDarkPurple.withValues(alpha: 0.45),
-                    fontSize: 11,
+                const SizedBox(height: 14),
+                if (selectedEvents.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF6F3ED),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 46,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: deepPurple.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Icon(
+                            Icons.event_busy_rounded,
+                            color: deepPurple,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'No events scheduled yet',
+                                style: GoogleFonts.spaceGrotesk(
+                                  color: veryDarkPurple,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Choose a future date above, then tap Schedule to add a branch meeting, stock audit, or supplier visit.',
+                                style: GoogleFonts.inter(
+                                  color: veryDarkPurple.withValues(alpha: 0.48),
+                                  fontSize: 12,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  SizedBox(
+                    height: mobile ? 196 : 222,
+                    child: ScrollConfiguration(
+                      behavior: const MaterialScrollBehavior().copyWith(
+                        scrollbars: false,
+                      ),
+                      child: ListView.separated(
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: selectedEvents.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final event = selectedEvents[index];
+                          return _modernCalendarEventRow(
+                            event: event,
+                            mobile: mobile,
+                            isLast: index == selectedEvents.length - 1,
+                          );
+                        },
+                      ),
+                    ),
                   ),
-                ),
               ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'Upcoming events',
-            style: GoogleFonts.inter(
-              color: veryDarkPurple.withValues(alpha: 0.55),
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: mobile ? 182 : 212,
-            child: ListView.separated(
-              itemCount: calendarEvents.length,
-              physics: const BouncingScrollPhysics(),
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) => _calendarEventRow(
-                event: calendarEvents[index],
-                selected: index == selectedCalendarEvent,
-                onTap: () => setState(() => selectedCalendarEvent = index),
-              ),
             ),
           ),
         ],
@@ -3067,6 +4806,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
@@ -3096,9 +4836,20 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Center(
+                        child: Container(
+                          width: 46,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: veryDarkPurple.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                       Text(
                         'Schedule event',
-                        style: GoogleFonts.poppins(
+                        style: GoogleFonts.spaceGrotesk(
                           color: veryDarkPurple,
                           fontSize: 22,
                           fontWeight: FontWeight.w700,
@@ -3106,36 +4857,67 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Add a branch meeting, POS audit, or supplier visit.',
+                        'Add a branch meeting, POS audit, or supplier visit for ${_calendarLongDateLabel(_selectedCalendarDate)}.',
                         style: GoogleFonts.inter(
                           color: veryDarkPurple.withValues(alpha: 0.45),
                           fontSize: 12,
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8F4ED),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: deepPurple.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.calendar_today_rounded,
+                                color: deepPurple,
+                                size: 16,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _calendarLongDateLabel(_selectedCalendarDate),
+                                style: GoogleFonts.spaceGrotesk(
+                                  color: veryDarkPurple,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       TextField(
                         controller: titleController,
-                        decoration: InputDecoration(
-                          labelText: 'Event title',
-                          filled: true,
-                          fillColor: const Color(0xFFF7F1E8),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
+                        style: GoogleFonts.inter(color: veryDarkPurple),
+                        decoration: _eventComposerFieldDecoration(
+                          label: 'Event title',
+                          icon: Icons.event_note_rounded,
                         ),
                       ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: placeController,
-                        decoration: InputDecoration(
-                          labelText: 'Branch or location',
-                          filled: true,
-                          fillColor: const Color(0xFFF7F1E8),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
+                        style: GoogleFonts.inter(color: veryDarkPurple),
+                        decoration: _eventComposerFieldDecoration(
+                          label: 'Branch or location',
+                          icon: Icons.place_rounded,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -3149,57 +4931,121 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             )
                             .toList(),
+                        style: GoogleFonts.inter(color: veryDarkPurple),
                         onChanged: (value) {
                           if (value == null) return;
                           setSheetState(() => selectedTime = value);
                         },
-                        decoration: InputDecoration(
-                          labelText: 'Time',
-                          filled: true,
-                          fillColor: const Color(0xFFF7F1E8),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
+                        decoration: _eventComposerFieldDecoration(
+                          label: 'Time',
+                          icon: Icons.schedule_rounded,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: deepPurple.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 16,
+                              color: deepPurple,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Keep it short and clear so teams can scan the agenda quickly.',
+                                style: GoogleFonts.inter(
+                                  color: veryDarkPurple.withValues(alpha: 0.6),
+                                  fontSize: 11,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 18),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: () {
-                            final title = titleController.text.trim();
-                            final place = placeController.text.trim();
-                            if (title.isEmpty || place.isEmpty) return;
-
-                            setState(() {
-                              calendarEvents.add(
-                                _CalendarEventData(
-                                  time: selectedTime,
-                                  title: title,
-                                  place: place,
-                                  color: _eventColorForTime(selectedTime),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.of(sheetContext).pop(),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: veryDarkPurple,
+                                side: BorderSide(
+                                  color: deepPurple.withValues(alpha: 0.12),
                                 ),
-                              );
-                              selectedCalendarEvent = calendarEvents.length - 1;
-                            });
-                            Navigator.of(sheetContext).pop();
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: veryDarkPurple,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              child: Text(
+                                'Cancel',
+                                style: GoogleFonts.spaceGrotesk(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
                           ),
-                          child: Text(
-                            'Add Event',
-                            style: GoogleFonts.inter(
-                              fontWeight: FontWeight.w700,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: ElevatedButton(
+                              onPressed: () {
+                                final title = titleController.text.trim();
+                                final place = placeController.text.trim();
+                                if (title.isEmpty || place.isEmpty) return;
+
+                                setState(() {
+                                  calendarEvents.add(
+                                    _CalendarEventData(
+                                      date: _selectedCalendarDate,
+                                      time: selectedTime,
+                                      title: title,
+                                      place: place,
+                                      color: _eventColorForTime(selectedTime),
+                                    ),
+                                  );
+                                  _calendarMonth = DateTime(
+                                    _selectedCalendarDate.year,
+                                    _selectedCalendarDate.month,
+                                  );
+                                });
+                                Navigator.of(sheetContext).pop();
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF1E2636),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                elevation: 0,
+                              ),
+                              child: Text(
+                                'Save event',
+                                style: GoogleFonts.spaceGrotesk(
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
@@ -3213,6 +5059,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
     titleController.dispose();
     placeController.dispose();
+  }
+
+  InputDecoration _eventComposerFieldDecoration({
+    required String label,
+    required IconData icon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: GoogleFonts.inter(
+        color: veryDarkPurple.withValues(alpha: 0.55),
+      ),
+      prefixIcon: Icon(icon, color: deepPurple),
+      filled: true,
+      fillColor: const Color(0xFFF8F4ED),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide(color: deepPurple.withValues(alpha: 0.18)),
+      ),
+    );
   }
 
   Color _eventColorForTime(String time) {
@@ -3230,95 +5103,386 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Widget _dayPill(String label, String day, bool active) {
-    return Container(
-      width: 44,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        color: active ? deepPurple : const Color(0xFFF6F0E8),
+  Widget _calendarNavButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool dark = false,
+  }) {
+    return Material(
+      color: dark ? const Color(0xFF2A313D) : Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(14),
+        child: SizedBox(
+          width: 42,
+          height: 42,
+          child: Icon(
+            icon,
+            color: dark ? Colors.white : veryDarkPurple,
+            size: 20,
+          ),
+        ),
       ),
-      child: Column(
+    );
+  }
+
+  Widget _calendarShortcutChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    IconData? icon,
+    bool dark = false,
+  }) {
+    final backgroundColor = dark
+        ? (selected ? const Color(0xFFF6C447) : const Color(0xFF2A313D))
+        : (selected ? deepPurple : Colors.white.withValues(alpha: 0.92));
+    final foregroundColor = dark
+        ? (selected ? veryDarkPurple : Colors.white.withValues(alpha: 0.92))
+        : (selected ? Colors.white : veryDarkPurple);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: backgroundColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected
+                  ? Colors.transparent
+                  : dark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : deepPurple.withValues(alpha: 0.08),
+            ),
+            boxShadow: dark
+                ? null
+                : const [
+                    BoxShadow(
+                      color: Color(0x11000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: foregroundColor),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: GoogleFonts.inter(
+                  color: foregroundColor,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _calendarTableDay({
+    required DateTime day,
+    required bool mobile,
+    required bool selected,
+    required bool today,
+    required bool outside,
+    required bool disabled,
+    required int eventCount,
+  }) {
+    final textColor = selected
+        ? veryDarkPurple
+        : disabled
+        ? Colors.white.withValues(alpha: 0.16)
+        : outside
+        ? Colors.white.withValues(alpha: 0.24)
+        : Colors.white.withValues(alpha: 0.92);
+
+    return Center(
+      child: Container(
+        width: mobile ? 26 : 28,
+        height: mobile ? 28 : 30,
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFFF6C447)
+              : today
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: today && !selected
+              ? Border.all(color: Colors.white.withValues(alpha: 0.22))
+              : null,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Text(
+              '${day.day}',
+              style: GoogleFonts.inter(
+                color: textColor,
+                fontSize: mobile ? 11 : 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (!selected && eventCount > 0 && !disabled)
+              Positioned(
+                bottom: 4,
+                child: Container(
+                  width: 4,
+                  height: 4,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF6C447),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ignore: unused_element
+  Widget _calendarEventRow({
+    required _CalendarEventData event,
+    required bool mobile,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: event.color.withValues(alpha: 0.16)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x12000000),
+            blurRadius: 16,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: GoogleFonts.inter(
-              color: active
-                  ? Colors.white
-                  : veryDarkPurple.withValues(alpha: 0.38),
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
+          Container(
+            width: mobile ? 48 : 54,
+            height: mobile ? 48 : 54,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [event.color, event.color.withValues(alpha: 0.72)],
+              ),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.schedule_rounded,
+                  color: Colors.white,
+                  size: 16,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  event.time.split(' ').first,
+                  style: GoogleFonts.inter(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            day,
-            style: GoogleFonts.inter(
-              color: active ? Colors.white : veryDarkPurple,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  event.title,
+                  style: GoogleFonts.poppins(
+                    color: veryDarkPurple,
+                    fontWeight: FontWeight.w700,
+                    fontSize: mobile ? 14 : 15,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${event.time}  •  ${event.place}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    color: veryDarkPurple.withValues(alpha: 0.48),
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+              ],
             ),
           ),
+          if (!mobile) ...[
+            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: event.color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                'Scheduled',
+                style: GoogleFonts.inter(
+                  color: event.color,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _calendarEventRow({
+  Widget _modernCalendarEventRow({
     required _CalendarEventData event,
-    required bool selected,
-    required VoidCallback onTap,
+    required bool mobile,
+    required bool isLast,
   }) {
-    return Material(
-      color: selected
-          ? event.color.withValues(alpha: 0.12)
-          : const Color(0xFFF6F0E8),
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
+    final timeParts = event.time.split(' ');
+    final timeValue = timeParts.isNotEmpty ? timeParts.first : event.time;
+    final timeSuffix = timeParts.length > 1 ? timeParts.last : '';
+    final secondaryColor =
+        Color.lerp(event.color, Colors.black, 0.18) ??
+        event.color.withValues(alpha: 0.88);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: mobile ? 56 : 64,
+          child: Column(
             children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
+              const SizedBox(height: 6),
+              Text(
+                timeValue,
+                style: GoogleFonts.spaceGrotesk(
                   color: event.color,
-                  shape: BoxShape.circle,
+                  fontSize: mobile ? 12 : 13,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              if (timeSuffix.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  timeSuffix,
+                  style: GoogleFonts.inter(
+                    color: event.color.withValues(alpha: 0.65),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+              if (!isLast) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: 2,
+                  height: mobile ? 48 : 54,
+                  decoration: BoxDecoration(
+                    color: event.color.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: mobile ? 14 : 16,
+              vertical: mobile ? 12 : 14,
+            ),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [event.color, secondaryColor],
+              ),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: event.color.withValues(alpha: 0.18),
+                  blurRadius: 18,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  event.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.spaceGrotesk(
+                    color: Colors.white,
+                    fontSize: mobile ? 14 : 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
                   children: [
-                    Text(
-                      event.title,
-                      style: GoogleFonts.inter(
-                        color: veryDarkPurple,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
+                    Icon(
+                      Icons.place_rounded,
+                      size: 14,
+                      color: Colors.white.withValues(alpha: 0.82),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${event.time} - ${event.place}',
-                      style: GoogleFonts.inter(
-                        color: veryDarkPurple.withValues(alpha: 0.42),
-                        fontSize: 11,
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        event.place,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-              if (selected)
-                Icon(Icons.check_circle_rounded, color: event.color, size: 20),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  _calendarShortDateLabel(event.date),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    color: Colors.white.withValues(alpha: 0.76),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -3366,16 +5530,16 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Text(
                   item.name,
-                  style: GoogleFonts.inter(
+                  style: GoogleFonts.spaceGrotesk(
                     color: veryDarkPurple,
                     fontWeight: FontWeight.w700,
-                    fontSize: 13,
+                    fontSize: 14,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '${item.business} - ${item.region}',
-                  style: GoogleFonts.inter(
+                  style: GoogleFonts.manrope(
                     color: veryDarkPurple.withValues(alpha: 0.4),
                     fontSize: 11,
                   ),
@@ -3932,7 +6096,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _panel(
           title: 'Register Products',
           subtitle:
-              'Capture the core catalog information here. Pricing, tax, and receiving details can be completed later on the receive screen.',
+              'Capture the core catalog information here. Pricing and receiving details can be completed later on the receive screen.',
           child: LayoutBuilder(
             builder: (context, constraints) {
               final desktop = !mobile && constraints.maxWidth >= 980;
@@ -4126,16 +6290,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Scan or enter the barcode, choose the category, and save the general catalog details used throughout the app.',
+                  'Choose the category, add optional barcode details, and save the general catalog details used throughout the app.',
                   style: GoogleFonts.inter(color: white80, height: 1.5),
                 ),
                 const SizedBox(height: 16),
                 _registerActionField(
-                  label: 'Barcode',
+                  label: 'Barcode (optional)',
                   hint: _barcodeFieldHint,
                   icon: Icons.qr_code_scanner_rounded,
                   controller: _barcodeController,
                   onTap: _scanBarcodeWithCamera,
+                  errorText: _productErrorText('barcode'),
                   suffix: IconButton(
                     onPressed: _enterBarcodeManually,
                     icon: const Icon(
@@ -4167,36 +6332,95 @@ class _HomeScreenState extends State<HomeScreen> {
             (constraints.maxWidth - (spacing * (columns - 1))) / columns;
 
         final fields = [
+          _registerSelectableField(
+            label: 'Branch',
+            hint: _isLoadingProductContext
+                ? 'Loading branches'
+                : 'Select branch',
+            value: _selectedProductBranch?.displayLabel,
+            icon: Icons.storefront_rounded,
+            onTap: _pickProductBranch,
+            enabled: !_isLoadingProductContext,
+            errorText: _productErrorText('branch_id'),
+          ),
           _registerTextField(
             label: 'Product name',
             hint: 'Enter product name',
             controller: _productNameController,
             icon: Icons.inventory_2_rounded,
+            errorText: _productErrorText('name'),
+            onChanged: (_) => _clearProductFieldError('name'),
           ),
           _registerTextField(
             label: 'SKU / product code',
             hint: 'Enter internal SKU',
             controller: _skuController,
             icon: Icons.tag_rounded,
+            errorText: _productErrorText('sku'),
+            onChanged: (_) => _clearProductFieldError('sku'),
           ),
-          _registerDropdownField(
+          _registerSelectableField(
             label: 'Category',
-            value: _selectedCategory,
+            hint: _selectedProductBranch == null
+                ? 'Select branch first'
+                : _isLoadingProductLookups
+                ? 'Loading categories'
+                : 'Select category',
+            value: _selectedCategoryOption?.displayLabel,
             icon: Icons.category_rounded,
-            items: _productCategories,
-            onChanged: (value) => setState(() => _selectedCategory = value),
+            onTap: _pickCategory,
+            onAdd: _selectedProductBranch == null || _isLoadingProductLookups
+                ? null
+                : _isCreatingAnyProductLookup
+                ? null
+                : _addNewCategory,
+            addLabel: _isCreatingCategory ? 'Saving...' : 'Add category',
+            addInProgress: _isCreatingCategory,
+            enabled:
+                _selectedProductBranch != null && !_isLoadingProductLookups,
+            errorText: _productErrorText('category_id'),
           ),
-          _registerTextField(
+          _registerSelectableField(
             label: 'Brand',
-            hint: 'Enter brand name',
+            hint: _selectedProductBranch == null
+                ? 'Select branch first'
+                : _isLoadingProductLookups
+                ? 'Loading brands'
+                : 'Select brand',
             controller: _brandController,
             icon: Icons.workspace_premium_rounded,
+            onTap: _pickBrand,
+            onAdd: _selectedProductBranch == null || _isLoadingProductLookups
+                ? null
+                : _isCreatingAnyProductLookup
+                ? null
+                : _addNewBrand,
+            addLabel: _isCreatingBrand ? 'Saving...' : 'Add brand',
+            addInProgress: _isCreatingBrand,
+            enabled:
+                _selectedProductBranch != null && !_isLoadingProductLookups,
+            errorText: _productErrorText('brand_id'),
           ),
-          _registerTextField(
+          _registerSelectableField(
             label: 'Unit of measure',
-            hint: 'e.g. Each, Box, Kg',
+            hint: _selectedProductBranch == null
+                ? 'Select branch first'
+                : _isLoadingProductLookups
+                ? 'Loading units'
+                : 'Select unit of measure',
             controller: _unitController,
             icon: Icons.straighten_rounded,
+            onTap: _pickUnitOfMeasure,
+            onAdd: _selectedProductBranch == null || _isLoadingProductLookups
+                ? null
+                : _isCreatingAnyProductLookup
+                ? null
+                : _addNewUnitOfMeasure,
+            addLabel: _isCreatingUnit ? 'Saving...' : 'Add unit',
+            addInProgress: _isCreatingUnit,
+            enabled:
+                _selectedProductBranch != null && !_isLoadingProductLookups,
+            errorText: _productErrorText('unit_id'),
           ),
         ];
 
@@ -4217,11 +6441,902 @@ class _HomeScreenState extends State<HomeScreen> {
               controller: _descriptionController,
               icon: Icons.notes_rounded,
               maxLines: 4,
+              onChanged: (_) => _clearProductFieldError('description'),
             ),
           ],
         );
       },
     );
+  }
+
+  Future<void> _pickBrand() async {
+    if (_selectedProductBranch == null) {
+      _showTransientMessage('Select a branch first.');
+      return;
+    }
+
+    final selectedBrand = await _showSelectableOptionSheet<ProductLookupOption>(
+      searchHint: 'Search brand',
+      options: _brandOptions,
+      currentValue: _brandController.text,
+      enableSearch: false,
+      addLabel: 'Add brand',
+      onAddNew: _isCreatingAnyProductLookup ? null : _addNewBrand,
+      itemLabelBuilder: (item) => item.displayLabel,
+      itemSearchLabelBuilder: (item) =>
+          '${item.name} ${item.shortName ?? ''}'.trim(),
+    );
+
+    if (selectedBrand == null) return;
+    setState(() {
+      _selectedBrandOption = selectedBrand;
+      _brandController.text = selectedBrand.displayLabel;
+      _productFieldErrors = _withoutProductErrors(const ['brand_id']);
+    });
+  }
+
+  Future<void> _pickCategory() async {
+    if (_selectedProductBranch == null) {
+      _showTransientMessage('Select a branch first.');
+      return;
+    }
+
+    final selectedCategory =
+        await _showSelectableOptionSheet<ProductLookupOption>(
+          searchHint: 'Search category',
+          options: _categoryOptions,
+          currentValue: _selectedCategoryOption?.displayLabel ?? '',
+          enableSearch: false,
+          addLabel: 'Add category',
+          onAddNew: _isCreatingAnyProductLookup ? null : _addNewCategory,
+          itemLabelBuilder: (item) => item.displayLabel,
+          itemSearchLabelBuilder: (item) =>
+              '${item.name} ${item.slug ?? ''}'.trim(),
+        );
+
+    if (selectedCategory == null) return;
+    setState(() {
+      _selectedCategoryOption = selectedCategory;
+      _productFieldErrors = _withoutProductErrors(const ['category_id']);
+    });
+  }
+
+  Future<void> _pickUnitOfMeasure() async {
+    if (_selectedProductBranch == null) {
+      _showTransientMessage('Select a branch first.');
+      return;
+    }
+
+    final selectedUnit = await _showSelectableOptionSheet<ProductLookupOption>(
+      searchHint: 'Search unit of measure',
+      options: _unitOptions,
+      currentValue: _unitController.text,
+      enableSearch: false,
+      addLabel: 'Add unit',
+      onAddNew: _isCreatingAnyProductLookup ? null : _addNewUnitOfMeasure,
+      itemLabelBuilder: (item) => item.displayLabel,
+      itemSearchLabelBuilder: (item) =>
+          '${item.name} ${item.shortName ?? ''}'.trim(),
+    );
+
+    if (selectedUnit == null) return;
+    setState(() {
+      _selectedUnitOption = selectedUnit;
+      _unitController.text = selectedUnit.displayLabel;
+      _productFieldErrors = _withoutProductErrors(const ['unit_id']);
+    });
+  }
+
+  Future<T?> _showSelectableOptionSheet<T>({
+    required String searchHint,
+    required List<T> options,
+    required String currentValue,
+    required bool enableSearch,
+    required String Function(T item) itemLabelBuilder,
+    String Function(T item)? itemSearchLabelBuilder,
+    String? addLabel,
+    Future<T?> Function()? onAddNew,
+  }) async {
+    final searchController = TextEditingController();
+    var query = '';
+    final showAddAction = addLabel != null && onAddNew != null;
+
+    try {
+      return await showModalBottomSheet<T>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetContext) {
+          final mediaQuery = MediaQuery.of(sheetContext);
+          final mobileDialog = mediaQuery.size.width < 480;
+          final availableHeight =
+              mediaQuery.size.height -
+              mediaQuery.viewInsets.bottom -
+              (mobileDialog ? 24 : 32);
+          return StatefulBuilder(
+            builder: (context, setSheetState) {
+              final normalizedQuery = query.trim().toLowerCase();
+              final filteredOptions = options.where((option) {
+                final searchableValue =
+                    (itemSearchLabelBuilder?.call(option) ??
+                            itemLabelBuilder(option))
+                        .toLowerCase();
+                if (normalizedQuery.isEmpty) return true;
+                return searchableValue.contains(normalizedQuery);
+              }).toList();
+
+              return Padding(
+                padding: EdgeInsets.only(
+                  left: mobileDialog ? 12 : 16,
+                  right: mobileDialog ? 12 : 16,
+                  bottom:
+                      mediaQuery.viewInsets.bottom + (mobileDialog ? 12 : 16),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: mobileDialog ? 280 : 320,
+                      maxHeight: availableHeight.clamp(260.0, 520.0),
+                    ),
+                    child: Container(
+                      padding: EdgeInsets.fromLTRB(
+                        mobileDialog ? 14 : 18,
+                        mobileDialog ? 12 : 14,
+                        mobileDialog ? 14 : 18,
+                        mobileDialog ? 14 : 18,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFCF8F1),
+                        borderRadius: BorderRadius.circular(
+                          mobileDialog ? 24 : 28,
+                        ),
+                        border: Border.all(
+                          color: deepPurple.withValues(alpha: 0.08),
+                        ),
+                      ),
+                      child: SafeArea(
+                        top: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 46,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: Colors.black12,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                            SizedBox(height: mobileDialog ? 8 : 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  if (showAddAction)
+                                    Center(
+                                      child: FilledButton.icon(
+                                        onPressed: () async {
+                                          FocusScope.of(sheetContext).unfocus();
+                                          Navigator.of(sheetContext).pop();
+                                          await Future<void>.delayed(
+                                            const Duration(milliseconds: 240),
+                                          );
+                                          if (!mounted) return;
+                                          await onAddNew.call();
+                                        },
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: deepPurple,
+                                          foregroundColor: Colors.white,
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: mobileDialog ? 14 : 18,
+                                            vertical: mobileDialog ? 10 : 12,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                          ),
+                                        ),
+                                        icon: Icon(
+                                          Icons.add_rounded,
+                                          size: mobileDialog ? 14 : 16,
+                                        ),
+                                        label: Text(
+                                          addLabel,
+                                          style: GoogleFonts.spaceGrotesk(
+                                            fontSize: mobileDialog ? 11 : 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: InkWell(
+                                      onTap: () =>
+                                          Navigator.of(sheetContext).pop(),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        width: mobileDialog ? 34 : 38,
+                                        height: mobileDialog ? 34 : 38,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          border: Border.all(
+                                            color: deepPurple.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          color: veryDarkPurple.withValues(
+                                            alpha: 0.75,
+                                          ),
+                                          size: mobileDialog ? 18 : 20,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(height: mobileDialog ? 6 : 8),
+                            Text(
+                              showAddAction
+                                  ? 'Search, choose, or add a new item.'
+                                  : 'Search and choose an item for this branch.',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(
+                                color: veryDarkPurple.withValues(alpha: 0.48),
+                                fontSize: mobileDialog ? 11 : 12,
+                              ),
+                            ),
+                            if (enableSearch) ...[
+                              SizedBox(height: mobileDialog ? 10 : 14),
+                              SizedBox(
+                                width: double.infinity,
+                                child: TextField(
+                                  controller: searchController,
+                                  onChanged: (value) {
+                                    setSheetState(() => query = value);
+                                  },
+                                  decoration: _registerInputDecoration(
+                                    hint: searchHint,
+                                    icon: Icons.search_rounded,
+                                    accent: deepPurple,
+                                  ).copyWith(fillColor: Colors.white),
+                                ),
+                              ),
+                            ],
+                            SizedBox(height: mobileDialog ? 10 : 14),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: (availableHeight * 0.42).clamp(
+                                    132.0,
+                                    mobileDialog ? 280.0 : 340.0,
+                                  ),
+                                ),
+                                child: filteredOptions.isEmpty
+                                    ? Container(
+                                        width: double.infinity,
+                                        padding: EdgeInsets.all(
+                                          mobileDialog ? 14 : 18,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                          border: Border.all(
+                                            color: deepPurple.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          showAddAction
+                                              ? 'No matching options yet. Use Add new to create one.'
+                                              : 'No matching options are available for this branch yet.',
+                                          style: GoogleFonts.inter(
+                                            color: veryDarkPurple.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                            fontSize: mobileDialog ? 11 : 12,
+                                            height: 1.4,
+                                          ),
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        shrinkWrap: true,
+                                        itemCount: filteredOptions.length,
+                                        separatorBuilder: (_, __) =>
+                                            const SizedBox(height: 8),
+                                        itemBuilder: (context, index) {
+                                          final option = filteredOptions[index];
+                                          final label = itemLabelBuilder(
+                                            option,
+                                          );
+                                          final selected =
+                                              label == currentValue;
+                                          return Material(
+                                            color: selected
+                                                ? deepPurple.withValues(
+                                                    alpha: 0.09,
+                                                  )
+                                                : Colors.white,
+                                            borderRadius: BorderRadius.circular(
+                                              18,
+                                            ),
+                                            child: ListTile(
+                                              contentPadding:
+                                                  EdgeInsets.symmetric(
+                                                    horizontal: mobileDialog
+                                                        ? 12
+                                                        : 14,
+                                                    vertical: mobileDialog
+                                                        ? 0
+                                                        : 2,
+                                                  ),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(18),
+                                                side: BorderSide(
+                                                  color: selected
+                                                      ? deepPurple.withValues(
+                                                          alpha: 0.18,
+                                                        )
+                                                      : deepPurple.withValues(
+                                                          alpha: 0.06,
+                                                        ),
+                                                ),
+                                              ),
+                                              leading: Container(
+                                                width: mobileDialog ? 30 : 34,
+                                                height: mobileDialog ? 30 : 34,
+                                                decoration: BoxDecoration(
+                                                  color: selected
+                                                      ? deepPurple.withValues(
+                                                          alpha: 0.14,
+                                                        )
+                                                      : vibrantOrange
+                                                            .withValues(
+                                                              alpha: 0.12,
+                                                            ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                                child: Icon(
+                                                  selected
+                                                      ? Icons.check_rounded
+                                                      : Icons.sell_rounded,
+                                                  color: selected
+                                                      ? deepPurple
+                                                      : vibrantOrange,
+                                                  size: mobileDialog ? 16 : 18,
+                                                ),
+                                              ),
+                                              title: Text(
+                                                label,
+                                                style: GoogleFonts.spaceGrotesk(
+                                                  color: veryDarkPurple,
+                                                  fontSize: mobileDialog
+                                                      ? 13
+                                                      : 14,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              trailing: Icon(
+                                                Icons.chevron_right_rounded,
+                                                color: Colors.black26,
+                                                size: mobileDialog ? 18 : 20,
+                                              ),
+                                              onTap: () => Navigator.of(
+                                                sheetContext,
+                                              ).pop(option),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+      searchController.dispose();
+    }
+  }
+
+  Future<ProductLookupOption?> _addNewCategory() async {
+    final branch = _selectedProductBranch;
+    if (branch == null) {
+      _showTransientMessage('Select a branch first.');
+      return null;
+    }
+
+    final input = await _promptLookupInput(
+      title: 'Add new category',
+      primaryLabel: 'Category name',
+      primaryHint: 'eg Soft Drinks',
+      descriptionHint: 'Optional description',
+    );
+    if (input == null) return null;
+
+    setState(() => _isCreatingCategory = true);
+    final result = await _productCatalogService.createCategory(
+      branchId: branch.id,
+      name: input.name,
+      description: input.description,
+    );
+    if (!mounted) return null;
+
+    setState(() => _isCreatingCategory = false);
+    if (!result.success || result.data == null) {
+      setState(() {
+        _productFieldErrors = result.errors;
+        _productRegisterNotice = result.message;
+        _lastProductActionSucceeded = false;
+      });
+      return null;
+    }
+
+    final item = result.data!;
+    setState(() {
+      _categoryOptions = _mergeLookupOptions(_categoryOptions, item);
+      _selectedCategoryOption = item;
+      _productFieldErrors = _withoutProductErrors(const ['category_id']);
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = true;
+    });
+    await _showProductActionDialog(
+      title: 'Category added successfully',
+      message: result.message,
+    );
+    return item;
+  }
+
+  Future<ProductLookupOption?> _addNewBrand() async {
+    final branch = _selectedProductBranch;
+    if (branch == null) {
+      _showTransientMessage('Select a branch first.');
+      return null;
+    }
+
+    final input = await _promptLookupInput(
+      title: 'Add new brand',
+      primaryLabel: 'Brand name',
+      primaryHint: 'eg Coca-Cola',
+      descriptionHint: 'Optional description',
+    );
+    if (input == null) return null;
+
+    setState(() => _isCreatingBrand = true);
+    final result = await _productCatalogService.createBrand(
+      branchId: branch.id,
+      name: input.name,
+      description: input.description,
+    );
+    if (!mounted) return null;
+
+    setState(() => _isCreatingBrand = false);
+    if (!result.success || result.data == null) {
+      setState(() {
+        _productFieldErrors = result.errors;
+        _productRegisterNotice = result.message;
+        _lastProductActionSucceeded = false;
+      });
+      return null;
+    }
+
+    final item = result.data!;
+    setState(() {
+      _brandOptions = _mergeLookupOptions(_brandOptions, item);
+      _selectedBrandOption = item;
+      _brandController.text = item.displayLabel;
+      _productFieldErrors = _withoutProductErrors(const ['brand_id']);
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = true;
+    });
+    await _showProductActionDialog(
+      title: 'Brand added successfully',
+      message: result.message,
+    );
+    return item;
+  }
+
+  Future<ProductLookupOption?> _addNewUnitOfMeasure() async {
+    final branch = _selectedProductBranch;
+    if (branch == null) {
+      _showTransientMessage('Select a branch first.');
+      return null;
+    }
+
+    final input = await _promptLookupInput(
+      title: 'Add new unit of measure',
+      primaryLabel: 'Unit name',
+      primaryHint: 'eg kg',
+      secondaryLabel: 'Short name',
+      secondaryHint: 'eg kg',
+      descriptionHint: 'Optional description',
+    );
+    if (input == null || input.shortName == null) return null;
+
+    setState(() => _isCreatingUnit = true);
+    final result = await _productCatalogService.createUnit(
+      branchId: branch.id,
+      name: input.name,
+      shortName: input.shortName!,
+      description: input.description,
+    );
+    if (!mounted) return null;
+
+    setState(() => _isCreatingUnit = false);
+    if (!result.success || result.data == null) {
+      setState(() {
+        _productFieldErrors = result.errors;
+        _productRegisterNotice = result.message;
+        _lastProductActionSucceeded = false;
+      });
+      return null;
+    }
+
+    final item = result.data!;
+    setState(() {
+      _unitOptions = _mergeLookupOptions(_unitOptions, item);
+      _selectedUnitOption = item;
+      _unitController.text = item.displayLabel;
+      _productFieldErrors = _withoutProductErrors(const ['unit_id']);
+      _productRegisterNotice = null;
+      _lastProductActionSucceeded = true;
+    });
+    await _showProductActionDialog(
+      title: 'Unit added successfully',
+      message: result.message,
+    );
+    return item;
+  }
+
+  Future<_LookupInput?> _promptLookupInput({
+    required String title,
+    required String primaryLabel,
+    required String primaryHint,
+    String? secondaryLabel,
+    String? secondaryHint,
+    String? descriptionHint,
+  }) async {
+    final primaryController = TextEditingController();
+    final secondaryController = TextEditingController();
+    final descriptionController = TextEditingController();
+    String? primaryError;
+    String? secondaryError;
+
+    try {
+      return await showDialog<_LookupInput>(
+        context: context,
+        useRootNavigator: true,
+        builder: (dialogContext) {
+          final mediaQuery = MediaQuery.of(dialogContext);
+          final mobileDialog = mediaQuery.size.width < 480;
+          final maxDialogHeight =
+              mediaQuery.size.height -
+              mediaQuery.viewInsets.bottom -
+              (mobileDialog ? 48 : 64);
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return Dialog(
+                backgroundColor: Colors.transparent,
+                insetPadding: EdgeInsets.symmetric(
+                  horizontal: mobileDialog ? 14 : 22,
+                  vertical: mobileDialog ? 18 : 24,
+                ),
+                child: AnimatedPadding(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  padding: EdgeInsets.only(
+                    bottom: mediaQuery.viewInsets.bottom,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: mobileDialog ? 300 : 360,
+                      maxHeight: maxDialogHeight.clamp(
+                        260.0,
+                        mediaQuery.size.height * 0.82,
+                      ),
+                    ),
+                    child: Container(
+                      padding: EdgeInsets.all(mobileDialog ? 14 : 18),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFCF8F1),
+                        borderRadius: BorderRadius.circular(
+                          mobileDialog ? 22 : 24,
+                        ),
+                        border: Border.all(
+                          color: deepPurple.withValues(alpha: 0.08),
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x14000000),
+                            blurRadius: 28,
+                            offset: Offset(0, 16),
+                          ),
+                        ],
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.spaceGrotesk(
+                                      color: veryDarkPurple,
+                                      fontSize: mobileDialog ? 16 : 18,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(width: mobileDialog ? 10 : 12),
+                                InkWell(
+                                  onTap: () =>
+                                      Navigator.of(dialogContext).pop(),
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: Container(
+                                    width: mobileDialog ? 32 : 36,
+                                    height: mobileDialog ? 32 : 36,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: deepPurple.withValues(
+                                          alpha: 0.08,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      color: veryDarkPurple.withValues(
+                                        alpha: 0.75,
+                                      ),
+                                      size: mobileDialog ? 18 : 20,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: mobileDialog ? 6 : 10),
+                            Text(
+                              'This creates a new branch-specific option for the register screen.',
+                              style: GoogleFonts.inter(
+                                color: veryDarkPurple.withValues(alpha: 0.55),
+                                fontSize: mobileDialog ? 11 : 12,
+                                height: 1.45,
+                              ),
+                            ),
+                            SizedBox(height: mobileDialog ? 12 : 14),
+                            Text(
+                              primaryLabel,
+                              style: GoogleFonts.inter(
+                                color: veryDarkPurple,
+                                fontWeight: FontWeight.w700,
+                                fontSize: mobileDialog ? 12 : 13,
+                              ),
+                            ),
+                            SizedBox(height: mobileDialog ? 8 : 10),
+                            TextField(
+                              controller: primaryController,
+                              autofocus: true,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: _registerInputDecoration(
+                                hint: primaryHint,
+                                icon: Icons.sell_rounded,
+                                accent: deepPurple,
+                                errorText: primaryError,
+                              ).copyWith(fillColor: Colors.white),
+                              style: GoogleFonts.inter(color: veryDarkPurple),
+                            ),
+                            if (secondaryLabel != null &&
+                                secondaryHint != null) ...[
+                              SizedBox(height: mobileDialog ? 12 : 14),
+                              Text(
+                                secondaryLabel,
+                                style: GoogleFonts.inter(
+                                  color: veryDarkPurple,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: mobileDialog ? 12 : 13,
+                                ),
+                              ),
+                              SizedBox(height: mobileDialog ? 8 : 10),
+                              TextField(
+                                controller: secondaryController,
+                                textCapitalization: TextCapitalization.none,
+                                decoration: _registerInputDecoration(
+                                  hint: secondaryHint,
+                                  icon: Icons.short_text_rounded,
+                                  accent: deepPurple,
+                                  errorText: secondaryError,
+                                ).copyWith(fillColor: Colors.white),
+                                style: GoogleFonts.inter(color: veryDarkPurple),
+                              ),
+                            ],
+                            if (descriptionHint != null) ...[
+                              SizedBox(height: mobileDialog ? 12 : 14),
+                              Text(
+                                'Description',
+                                style: GoogleFonts.inter(
+                                  color: veryDarkPurple,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: mobileDialog ? 12 : 13,
+                                ),
+                              ),
+                              SizedBox(height: mobileDialog ? 8 : 10),
+                              TextField(
+                                controller: descriptionController,
+                                maxLines: 3,
+                                textCapitalization:
+                                    TextCapitalization.sentences,
+                                decoration: _registerInputDecoration(
+                                  hint: descriptionHint,
+                                  icon: Icons.notes_rounded,
+                                  accent: deepPurple,
+                                ).copyWith(fillColor: Colors.white),
+                                style: GoogleFonts.inter(color: veryDarkPurple),
+                              ),
+                            ],
+                            SizedBox(height: mobileDialog ? 12 : 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: () =>
+                                        Navigator.of(dialogContext).pop(),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: veryDarkPurple,
+                                      side: BorderSide(
+                                        color: deepPurple.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                      ),
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: mobileDialog ? 11 : 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Cancel',
+                                      style: GoogleFonts.spaceGrotesk(
+                                        fontSize: mobileDialog ? 11 : 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(width: mobileDialog ? 8 : 10),
+                                Expanded(
+                                  child: FilledButton(
+                                    onPressed: () {
+                                      final primaryValue = primaryController
+                                          .text
+                                          .trim();
+                                      final secondaryValue = secondaryController
+                                          .text
+                                          .trim();
+
+                                      setDialogState(() {
+                                        primaryError = primaryValue.isEmpty
+                                            ? 'This field is required.'
+                                            : null;
+                                        secondaryError =
+                                            secondaryLabel != null &&
+                                                secondaryValue.isEmpty
+                                            ? 'This field is required.'
+                                            : null;
+                                      });
+
+                                      if (primaryValue.isEmpty ||
+                                          (secondaryLabel != null &&
+                                              secondaryValue.isEmpty)) {
+                                        return;
+                                      }
+
+                                      FocusScope.of(dialogContext).unfocus();
+                                      Navigator.of(dialogContext).pop(
+                                        _LookupInput(
+                                          name: primaryValue,
+                                          shortName: secondaryValue.isEmpty
+                                              ? null
+                                              : secondaryValue,
+                                          description:
+                                              descriptionController.text
+                                                  .trim()
+                                                  .isEmpty
+                                              ? null
+                                              : descriptionController.text
+                                                    .trim(),
+                                        ),
+                                      );
+                                    },
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: deepPurple,
+                                      foregroundColor: Colors.white,
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: mobileDialog ? 11 : 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Save',
+                                      style: GoogleFonts.spaceGrotesk(
+                                        fontSize: mobileDialog ? 11 : 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+      primaryController.dispose();
+      secondaryController.dispose();
+      descriptionController.dispose();
+    }
+  }
+
+  List<ProductLookupOption> _mergeLookupOptions(
+    List<ProductLookupOption> existing,
+    ProductLookupOption added,
+  ) {
+    final merged = <int, ProductLookupOption>{
+      for (final item in existing) item.id: item,
+      added.id: added,
+    };
+
+    final values = merged.values.toList()
+      ..sort(
+        (a, b) => a.displayLabel.toLowerCase().compareTo(
+          b.displayLabel.toLowerCase(),
+        ),
+      );
+    return values;
   }
 
   Widget _productPictureCard() {
@@ -4245,10 +7360,50 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Choose a product photo from camera or gallery so it looks polished in POS and inventory views.',
+            'Capture a clean product image or choose one from the gallery so it looks polished in POS and inventory views.',
             style: GoogleFonts.inter(
               color: veryDarkPurple.withValues(alpha: 0.55),
               height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: deepPurple.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.center_focus_strong_rounded,
+                    color: deepPurple,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _supportsFocusedProductCamera
+                        ? 'The focus camera opens with a product frame. On iPhone you can tap the product to lift it out, then fine-tune the crop before saving.'
+                        : 'After capture, center the product inside the focus frame so the background is cropped away.',
+                    style: GoogleFonts.inter(
+                      color: veryDarkPurple.withValues(alpha: 0.65),
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 16),
@@ -4265,7 +7420,9 @@ class _HomeScreenState extends State<HomeScreen> {
             runSpacing: 10,
             children: [
               _imageSourceButton(
-                label: _supportsNativeCameraCapture
+                label: _supportsFocusedProductCamera
+                    ? 'Focused Camera'
+                    : _supportsNativeCameraCapture
                     ? 'Use Camera'
                     : (_isDesktopLikePlatform ? 'Desktop Camera' : 'Camera'),
                 icon: _supportsNativeCameraCapture
@@ -4295,8 +7452,65 @@ class _HomeScreenState extends State<HomeScreen> {
               child: _buildProductPhotoPreview(),
             ),
           ),
+          const SizedBox(height: 16),
+          _productRegisterActions(),
         ],
       ),
+    );
+  }
+
+  Widget _productRegisterActions() {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        FilledButton.icon(
+          onPressed:
+              _isSubmittingProduct ||
+                  _isLoadingProductContext ||
+                  _isLoadingProductLookups
+              ? null
+              : _submitProduct,
+          style: FilledButton.styleFrom(
+            backgroundColor: deepPurple,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          icon: _isSubmittingProduct
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                )
+              : const Icon(Icons.save_rounded),
+          label: Text(
+            _isSubmittingProduct ? 'Saving...' : 'Save product',
+            style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+          ),
+        ),
+        OutlinedButton.icon(
+          onPressed: _isSubmittingProduct ? null : _resetProductRegisterForm,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: veryDarkPurple,
+            side: BorderSide(color: deepPurple.withValues(alpha: 0.16)),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          icon: const Icon(Icons.refresh_rounded),
+          label: Text(
+            'Clear form',
+            style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     );
   }
 
@@ -4307,6 +7521,8 @@ class _HomeScreenState extends State<HomeScreen> {
     required IconData icon,
     TextInputType? keyboardType,
     int maxLines = 1,
+    String? errorText,
+    ValueChanged<String>? onChanged,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4324,11 +7540,118 @@ class _HomeScreenState extends State<HomeScreen> {
           controller: controller,
           keyboardType: keyboardType,
           maxLines: maxLines,
+          onChanged: onChanged,
           decoration: _registerInputDecoration(
             hint: hint,
             icon: icon,
             accent: deepPurple,
+            errorText: errorText,
           ),
+          style: GoogleFonts.inter(color: veryDarkPurple),
+        ),
+      ],
+    );
+  }
+
+  Widget _registerSelectableField({
+    required String label,
+    required String hint,
+    TextEditingController? controller,
+    String? value,
+    required IconData icon,
+    required VoidCallback onTap,
+    VoidCallback? onAdd,
+    String? addLabel,
+    bool addInProgress = false,
+    String? errorText,
+    bool enabled = true,
+  }) {
+    final showAddButton = addLabel != null && (onAdd != null || addInProgress);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(
+                  color: veryDarkPurple,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            if (showAddButton)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 122),
+                child: TextButton.icon(
+                  onPressed: addInProgress ? null : onAdd,
+                  style: TextButton.styleFrom(
+                    foregroundColor: deepPurple,
+                    backgroundColor: deepPurple.withValues(alpha: 0.06),
+                    disabledForegroundColor: deepPurple,
+                    disabledBackgroundColor: deepPurple.withValues(alpha: 0.06),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  icon: addInProgress
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              deepPurple,
+                            ),
+                          ),
+                        )
+                      : const Icon(Icons.add_rounded, size: 16),
+                  label: Text(
+                    addLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          initialValue: controller == null ? value : null,
+          readOnly: true,
+          onTap: enabled ? onTap : null,
+          enabled: enabled,
+          decoration:
+              _registerInputDecoration(
+                hint: hint,
+                icon: icon,
+                accent: deepPurple,
+                errorText: errorText,
+              ).copyWith(
+                fillColor: const Color(0xFFFFFCF7),
+                suffixIcon: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: enabled
+                      ? deepPurple
+                      : deepPurple.withValues(alpha: 0.35),
+                ),
+              ),
           style: GoogleFonts.inter(color: veryDarkPurple),
         ),
       ],
@@ -4369,6 +7692,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // ignore: unused_element
   Widget _registerDropdownField({
     required String label,
     required String? value,
@@ -4424,6 +7748,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback onTap,
     Widget? suffix,
     bool dark = false,
+    String? errorText,
   }) {
     final textColor = dark ? Colors.white : veryDarkPurple;
     final hintColor = dark
@@ -4459,6 +7784,7 @@ class _HomeScreenState extends State<HomeScreen> {
             hintStyle: GoogleFonts.inter(color: hintColor),
             prefixIcon: Icon(icon, color: textColor),
             suffixIcon: suffix,
+            errorText: errorText,
             filled: true,
             fillColor: fillColor,
             contentPadding: const EdgeInsets.symmetric(
@@ -4483,6 +7809,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String hint,
     required IconData icon,
     required Color accent,
+    String? errorText,
   }) {
     return InputDecoration(
       hintText: hint,
@@ -4490,6 +7817,7 @@ class _HomeScreenState extends State<HomeScreen> {
         color: veryDarkPurple.withValues(alpha: 0.38),
       ),
       prefixIcon: Icon(icon, color: accent),
+      errorText: errorText,
       filled: true,
       fillColor: const Color(0xFFF8F3EC),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
@@ -4535,7 +7863,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Use camera or gallery to attach the product image.',
+          _supportsFocusedProductCamera
+              ? 'Use the focused camera or gallery to attach the product image.'
+              : 'Use camera or gallery to attach the product image.',
           style: GoogleFonts.inter(
             color: veryDarkPurple.withValues(alpha: 0.45),
           ),
@@ -4599,6 +7929,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_bridgeState.isConnected) {
       final shouldWait = await showDialog<bool>(
         context: context,
+        useRootNavigator: true,
         builder: (dialogContext) {
           return AlertDialog(
             title: Text(
@@ -4631,6 +7962,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final selection = await showDialog<String>(
       context: context,
+      useRootNavigator: true,
       builder: (dialogContext) {
         return AlertDialog(
           title: Text(
@@ -4724,6 +8056,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() {
       _barcodeController.text = normalizedCode;
+      _productFieldErrors = _withoutProductErrors(const ['barcode']);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -4744,6 +8077,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (isCompact) {
       choice = await showModalBottomSheet<String>(
         context: currentContext,
+        useRootNavigator: true,
         backgroundColor: Colors.transparent,
         builder: (sheetContext) {
           return Padding(
@@ -4771,7 +8105,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       Icons.camera_alt_rounded,
                       color: deepPurple,
                     ),
-                    title: const Text('Take photo'),
+                    title: Text(
+                      _supportsFocusedProductCamera
+                          ? 'Use focused camera'
+                          : 'Take photo',
+                    ),
                     onTap: () => Navigator.pop(sheetContext, 'camera'),
                   ),
                   ListTile(
@@ -4792,6 +8130,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } else {
       choice = await showDialog<String>(
         context: currentContext,
+        useRootNavigator: true,
         builder: (dialogContext) {
           return AlertDialog(
             shape: RoundedRectangleBorder(
@@ -4812,7 +8151,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     Icons.camera_alt_rounded,
                     color: deepPurple,
                   ),
-                  title: const Text('Take photo'),
+                  title: Text(
+                    _supportsFocusedProductCamera
+                        ? 'Use focused camera'
+                        : 'Take photo',
+                  ),
                   onTap: () => Navigator.pop(dialogContext, 'camera'),
                 ),
                 ListTile(
@@ -4852,11 +8195,31 @@ class _HomeScreenState extends State<HomeScreen> {
       await _pickProductImageFromGallery();
       return;
     }
+
+    if (_supportsFocusedProductCamera) {
+      final focusedBytes = await Navigator.of(
+        context,
+        rootNavigator: true,
+      ).push<Uint8List>(
+        MaterialPageRoute(builder: (_) => const ProductCameraCaptureScreen()),
+      );
+      if (!mounted || focusedBytes == null) return;
+      _saveProductPhoto(focusedBytes, label: 'Focused camera capture');
+      return;
+    }
+
     await _pickProductImageFromSource(ImageSource.camera);
   }
 
   Future<void> _pickProductImageFromGallery() async {
     await _pickProductImageFromSource(ImageSource.gallery);
+  }
+
+  void _saveProductPhoto(Uint8List bytes, {required String label}) {
+    setState(() {
+      _productPhotoBytes = bytes;
+      _productPhotoLabel = label;
+    });
   }
 
   Future<void> _pickProductImageFromSource(ImageSource source) async {
@@ -4868,12 +8231,19 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (file == null || !mounted) return;
 
+      final navigator = Navigator.of(context, rootNavigator: true);
       final bytes = await file.readAsBytes();
+      final croppedBytes = await navigator.push<Uint8List>(
+        MaterialPageRoute(
+          builder: (_) => ProductImageFocusCropScreen(imageBytes: bytes),
+        ),
+      );
+      if (!mounted || croppedBytes == null) return;
 
-      setState(() {
-        _productPhotoBytes = bytes;
-        _productPhotoLabel = file.name;
-      });
+      _saveProductPhoto(
+        croppedBytes,
+        label: source == ImageSource.camera ? 'Camera capture' : file.name,
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -4888,60 +8258,65 @@ class _HomeScreenState extends State<HomeScreen> {
     final controller = TextEditingController(
       text: initialValue ?? _barcodeController.text,
     );
-    final value = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: Text(
-            'Enter barcode',
-            style: GoogleFonts.poppins(
-              color: veryDarkPurple,
-              fontWeight: FontWeight.w700,
+    String? value;
+    try {
+      value = await showDialog<String>(
+        context: context,
+        useRootNavigator: true,
+        builder: (dialogContext) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
             ),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: 'Type or paste barcode',
-              hintStyle: GoogleFonts.inter(
-                color: veryDarkPurple.withValues(alpha: 0.38),
-              ),
-              prefixIcon: const Icon(
-                Icons.qr_code_scanner_rounded,
-                color: deepPurple,
-              ),
-              filled: true,
-              fillColor: const Color(0xFFF8F3EC),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(18),
-                borderSide: BorderSide.none,
+            title: Text(
+              'Enter barcode',
+              style: GoogleFonts.poppins(
+                color: veryDarkPurple,
+                fontWeight: FontWeight.w700,
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, controller.text.trim()),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: deepPurple,
-                foregroundColor: Colors.white,
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Type or paste barcode',
+                hintStyle: GoogleFonts.inter(
+                  color: veryDarkPurple.withValues(alpha: 0.38),
+                ),
+                prefixIcon: const Icon(
+                  Icons.qr_code_scanner_rounded,
+                  color: deepPurple,
+                ),
+                filled: true,
+                fillColor: const Color(0xFFF8F3EC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: BorderSide.none,
+                ),
               ),
-              child: const Text('Save'),
             ),
-          ],
-        );
-      },
-    );
-
-    controller.dispose();
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, controller.text.trim()),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: deepPurple,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+      controller.dispose();
+    }
     if (!mounted || value == null || value.isEmpty) return null;
 
     return value;
@@ -4953,6 +8328,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() {
       _barcodeController.text = value;
+      _productFieldErrors = _withoutProductErrors(const ['barcode']);
     });
   }
 
@@ -5951,6 +9327,86 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return '\$${buffer.toString()}';
   }
+}
+
+class _AnimatedMapDot extends StatefulWidget {
+  const _AnimatedMapDot({required this.color, required this.active});
+
+  final Color color;
+  final bool active;
+
+  @override
+  State<_AnimatedMapDot> createState() => _AnimatedMapDotState();
+}
+
+class _AnimatedMapDotState extends State<_AnimatedMapDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = _controller.value;
+        final outerSize = widget.active ? 34 + (t * 10) : 28 + (t * 8);
+        final innerSize = widget.active ? 16 : 13;
+
+        return SizedBox(
+          width: 48,
+          height: 48,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: outerSize,
+                height: outerSize,
+                decoration: BoxDecoration(
+                  color: widget.color.withValues(
+                    alpha: widget.active ? 0.16 + (0.1 * (1 - t)) : 0.1,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              Container(
+                width: innerSize.toDouble(),
+                height: innerSize.toDouble(),
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: widget.color.withValues(alpha: 0.28),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LookupInput {
+  const _LookupInput({required this.name, this.shortName, this.description});
+
+  final String name;
+  final String? shortName;
+  final String? description;
 }
 
 class _InventoryRow extends StatelessWidget {

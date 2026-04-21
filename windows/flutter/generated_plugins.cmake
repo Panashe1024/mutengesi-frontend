@@ -6,6 +6,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   camera_windows
   file_selector_windows
   flutter_barcode_sdk
+  flutter_onnxruntime
   flutter_secure_storage_windows
   local_auth_windows
 )

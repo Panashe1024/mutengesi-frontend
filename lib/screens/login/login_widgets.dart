@@ -122,6 +122,13 @@ class LoginWidgetsMethods {
       password: password,
     );
 
+    if (result['success'] != true) {
+      debugPrint('[Login] Login failed');
+      debugPrint('[Login] Status: ${result['statusCode']}');
+      debugPrint('[Login] Message: ${result['message']}');
+      debugPrint('[Login] Raw body: ${result['rawBody']}');
+    }
+
     onLoading(false);
 
     if (!context.mounted) return;
@@ -203,7 +210,7 @@ class LoginWidgetsMethods {
         context,
         _authService.isInvalidCredentialsResult(result)
             ? 'Invalid email or password'
-            : result['message']?.toString() ?? '',
+            : _safeUserMessage(result['message']?.toString()),
       );
     }
   }
@@ -269,9 +276,26 @@ class LoginWidgetsMethods {
     SuccessDialog.showCenteredDialog(
       context: context,
       title: 'Message',
-      message: message,
+      message: _safeUserMessage(message),
       icon: Icons.error_outline,
       iconColor: errorRed,
     );
+  }
+
+  String _safeUserMessage(String? message) {
+    final text = message?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Something went wrong. Please try again.';
+    }
+
+    final normalized = text.toLowerCase();
+    if (normalized.startsWith('<!doctype html') ||
+        normalized.startsWith('<html') ||
+        normalized.contains('<body') ||
+        normalized.contains('</html>')) {
+      return 'The server returned an unexpected HTML page instead of a login response. Check the debug logs for the real error details.';
+    }
+
+    return text;
   }
 }

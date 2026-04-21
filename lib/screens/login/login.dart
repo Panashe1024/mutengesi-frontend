@@ -104,11 +104,11 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
         ),
         child: Stack(
           children: [
-            const Positioned.fill(
+            Positioned.fill(
               child: AppTextureOverlay(
-                opacity: 0.28,
-                minIconAlpha: 0.34,
-                maxIconAlpha: 0.58,
+                opacity: isMobile ? 0.36 : 0.34,
+                minIconAlpha: isMobile ? 0.4 : 0.38,
+                maxIconAlpha: isMobile ? 0.66 : 0.62,
               ),
             ),
             Column(
@@ -160,7 +160,7 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                         child: ListView(
                           shrinkWrap: true,
                           children: [
-                            // MOBILE: Rounded container with texture background for logo + title + tagline
+                            // MOBILE: Rounded container for logo + title + tagline
                             if (isMobile) ...[
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(16),
@@ -173,12 +173,16 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                     horizontal: 16,
                                   ),
                                   decoration: BoxDecoration(
-                                    image: const DecorationImage(
-                                      image: AssetImage(
-                                        AppConstants.textureImage,
-                                      ),
-                                      fit: BoxFit.cover,
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFFF7F2EB),
+                                        Color(0xFFF5ECE1),
+                                        Color(0xFFF1E6D8),
+                                      ],
                                     ),
+                                    borderRadius: BorderRadius.circular(16),
                                     boxShadow: [
                                       BoxShadow(
                                         color: kBlack.withValues(alpha: 0.12),
@@ -187,65 +191,71 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                                       ),
                                     ],
                                   ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: veryDarkPurple.withValues(
-                                        alpha: 0.4,
+                                  child: Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: AppTextureOverlay(
+                                          opacity: 0.18,
+                                          minIconAlpha: 0.18,
+                                          maxIconAlpha: 0.32,
+                                        ),
                                       ),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                vibrantOrange,
-                                                deepPurple,
-                                              ],
-                                            ),
-                                            shape: BoxShape.circle,
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.76,
                                           ),
-                                          child: Icon(
-                                            Icons.point_of_sale_rounded,
-                                            color: kWhite,
-                                            size: 40,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
                                           ),
                                         ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          AppConstants.appName,
-                                          style: GoogleFonts.pacifico(
-                                            fontSize: 28,
-                                            color: vibrantOrange,
-                                            fontWeight: FontWeight.bold,
-                                            shadows: [
-                                              Shadow(
-                                                color: veryDarkPurple
-                                                    .withValues(alpha: 0.8),
-                                                blurRadius: 6,
-                                                offset: const Offset(0, 2),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.all(12),
+                                              decoration: const BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    vibrantOrange,
+                                                    deepPurple,
+                                                  ],
+                                                ),
+                                                shape: BoxShape.circle,
                                               ),
-                                            ],
-                                          ),
+                                              child: const Icon(
+                                                Icons.point_of_sale_rounded,
+                                                color: kWhite,
+                                                size: 40,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            Text(
+                                              AppConstants.appName,
+                                              style: GoogleFonts.pacifico(
+                                                fontSize: 28,
+                                                color: vibrantOrange,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              AppConstants.appTagline,
+                                              style: GoogleFonts.inter(
+                                                fontStyle: FontStyle.italic,
+                                                fontSize: 13,
+                                                color: veryDarkPurple
+                                                    .withValues(alpha: 0.72),
+                                              ),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          AppConstants.appTagline,
-                                          style: TextStyle(
-                                            fontStyle: FontStyle.italic,
-                                            fontSize: 13,
-                                            color: white70,
-                                          ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -436,12 +446,14 @@ class MutengesiLoginPageState extends State<MutengesiLoginPage> {
                               icon: const Icon(Icons.storefront_rounded),
                               label: Text(
                                 'Market Place',
-                                style: GoogleFonts.loveYaLikeASister(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.2,
                                 ),
                               ),
                               style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
                                 foregroundColor: deepPurple,
                                 side: BorderSide(
                                   color: deepPurple.withValues(alpha: 0.35),
