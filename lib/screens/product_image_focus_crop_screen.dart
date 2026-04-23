@@ -36,14 +36,16 @@ class _ProductImageFocusCropScreenState
   bool _tapToLiftAvailable = false;
   bool _tapToLiftMode = false;
   bool _automaticRemovalReady = false;
-  bool _initialBackgroundRemovalAttempted = false;
   bool _cropImageReady = false;
 
-  CropController _createCropController() {
+  CropController _createCropController({ui.Image? initialImage}) {
     final controller = CropController(
       aspectRatio: 1,
       defaultCrop: const Rect.fromLTRB(0.12, 0.08, 0.88, 0.84),
     );
+    if (initialImage != null) {
+      controller.image = initialImage;
+    }
     controller.addListener(_handleCropControllerChanged);
     return controller;
   }
@@ -90,31 +92,25 @@ class _ProductImageFocusCropScreenState
       _automaticRemovalReady = automaticRemovalReady;
       _isPreparingTools = false;
     });
-
-    if (automaticRemovalReady && !_initialBackgroundRemovalAttempted) {
-      _initialBackgroundRemovalAttempted = true;
-      unawaited(_removeBackgroundAutomatically(showError: false));
-    }
   }
 
   Future<void> _loadWorkingImageMetadata(Uint8List bytes) async {
     final loadGeneration = ++_metadataLoadGeneration;
     final decoded = await decodeImageFromList(bytes);
     final imageSize = Size(decoded.width.toDouble(), decoded.height.toDouble());
-    decoded.dispose();
 
     if (!mounted || loadGeneration != _metadataLoadGeneration) return;
 
     final previousController = _controller;
     previousController.removeListener(_handleCropControllerChanged);
-    final nextController = _createCropController();
+    final nextController = _createCropController(initialImage: decoded);
 
     setState(() {
       _workingImageBytes = bytes;
       _workingImageSize = imageSize;
       _workingImageRevision++;
       _controller = nextController;
-      _cropImageReady = false;
+      _cropImageReady = true;
       _tapToLiftMode = false;
     });
 
@@ -258,11 +254,203 @@ class _ProductImageFocusCropScreenState
     }
   }
 
+  Widget _bottomActionBar() {
+    final rotateEnabled =
+        !_saving && !_isProcessingBackground && _cropImageReady;
+    final liftEnabled =
+        !_saving &&
+        !_isPreparingTools &&
+        !_isProcessingBackground &&
+        _cropImageReady;
+    final removeEnabled = liftEnabled;
+    final saveEnabled = rotateEnabled;
+    final primaryActionColor = const Color(0xFFF6C447);
+    final disabledLightColor = Colors.white.withValues(alpha: 0.68);
+    final disabledAccentColor = primaryActionColor.withValues(alpha: 0.74);
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: const Color(0xFF111722),
+          border: Border(
+            top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: rotateEnabled ? _controller.rotateRight : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      disabledForegroundColor: disabledLightColor,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    icon: Icon(
+                      Icons.rotate_90_degrees_cw_rounded,
+                      color: rotateEnabled ? Colors.white : disabledLightColor,
+                    ),
+                    label: Text(
+                      'Rotate',
+                      style: GoogleFonts.inter(
+                        color: rotateEnabled
+                            ? Colors.white
+                            : disabledLightColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (_tapToLiftAvailable) ...[
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      onPressed: liftEnabled
+                          ? () {
+                              setState(() => _tapToLiftMode = true);
+                            }
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: primaryActionColor,
+                        disabledForegroundColor: disabledAccentColor,
+                        side: BorderSide(
+                          color: primaryActionColor.withValues(alpha: 0.5),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      icon: Icon(
+                        _tapToLiftMode
+                            ? Icons.touch_app_rounded
+                            : Icons.auto_fix_high_rounded,
+                        color: liftEnabled
+                            ? primaryActionColor
+                            : disabledAccentColor,
+                      ),
+                      label: Text(
+                        _tapToLiftMode ? 'Tap Product' : 'Lift Product',
+                        style: GoogleFonts.spaceGrotesk(
+                          color: liftEnabled
+                              ? primaryActionColor
+                              : disabledAccentColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (_automaticRemovalReady) ...[
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      onPressed: removeEnabled
+                          ? _removeBackgroundAutomatically
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: disabledLightColor,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.28),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      icon: Icon(
+                        Icons.layers_clear_rounded,
+                        color: removeEnabled
+                            ? Colors.white
+                            : disabledLightColor,
+                      ),
+                      label: Text(
+                        'Remove BG',
+                        style: GoogleFonts.spaceGrotesk(
+                          color: removeEnabled
+                              ? Colors.white
+                              : disabledLightColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: saveEnabled ? _saveCrop : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: primaryActionColor,
+                  disabledBackgroundColor: primaryActionColor.withValues(
+                    alpha: 0.72,
+                  ),
+                  foregroundColor: veryDarkPurple,
+                  disabledForegroundColor: veryDarkPurple.withValues(
+                    alpha: 0.82,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        Icons.check_rounded,
+                        color: veryDarkPurple.withValues(
+                          alpha: saveEnabled ? 1 : 0.82,
+                        ),
+                      ),
+                label: Text(
+                  _cropImageReady ? 'Use Product Image' : 'Preparing Image',
+                  style: GoogleFonts.spaceGrotesk(
+                    color: veryDarkPurple.withValues(
+                      alpha: saveEnabled ? 1 : 0.82,
+                    ),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF111722),
+      bottomNavigationBar: _bottomActionBar(),
       body: SafeArea(
+        bottom: false,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -291,7 +479,7 @@ class _ProductImageFocusCropScreenState
                         const SizedBox(height: 2),
                         Text(
                           _tapToLiftAvailable
-                              ? 'Tap the product to lift it like iPhone Photos, or remove the background automatically.'
+                              ? 'Tap the product to lift it like iPhone Photos, or use Remove BG only when you want it.'
                               : 'Center the product inside the frame, then crop or remove the background.',
                           style: GoogleFonts.inter(
                             color: Colors.white.withValues(alpha: 0.62),
@@ -335,7 +523,7 @@ class _ProductImageFocusCropScreenState
                         _tapToLiftMode
                             ? 'Tap directly on the product in the image to pull it out from the background.'
                             : _tapToLiftAvailable
-                            ? 'Use Lift Product on iPhone, or Remove BG on supported devices, then fine-tune the crop.'
+                            ? 'Use Lift Product on iPhone, or press Remove BG on supported devices, then fine-tune the crop.'
                             : 'Only the area inside the crop frame will be used for the product image.',
                         style: GoogleFonts.inter(
                           color: Colors.white.withValues(alpha: 0.72),
@@ -463,132 +651,6 @@ class _ProductImageFocusCropScreenState
                         ),
                       );
                     },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed:
-                        _saving || _isProcessingBackground || !_cropImageReady
-                        ? null
-                        : _controller.rotateRight,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 14,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                    ),
-                    icon: const Icon(Icons.rotate_90_degrees_cw_rounded),
-                    label: Text(
-                      'Rotate',
-                      style: GoogleFonts.inter(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  if (_tapToLiftAvailable)
-                    OutlinedButton.icon(
-                      onPressed:
-                          _saving ||
-                              _isPreparingTools ||
-                              _isProcessingBackground ||
-                              !_cropImageReady
-                          ? null
-                          : () {
-                              setState(() => _tapToLiftMode = true);
-                            },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFF6C447),
-                        side: const BorderSide(color: Color(0x66F6C447)),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 14,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                      icon: Icon(
-                        _tapToLiftMode
-                            ? Icons.touch_app_rounded
-                            : Icons.auto_fix_high_rounded,
-                      ),
-                      label: Text(
-                        _tapToLiftMode ? 'Tap Product' : 'Lift Product',
-                        style: GoogleFonts.spaceGrotesk(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  if (_automaticRemovalReady)
-                    OutlinedButton.icon(
-                      onPressed:
-                          _saving ||
-                              _isPreparingTools ||
-                              _isProcessingBackground ||
-                              !_cropImageReady
-                          ? null
-                          : _removeBackgroundAutomatically,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.14),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 14,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                      icon: const Icon(Icons.layers_clear_rounded),
-                      label: Text(
-                        'Remove BG',
-                        style: GoogleFonts.spaceGrotesk(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed:
-                      _saving || _isProcessingBackground || !_cropImageReady
-                      ? null
-                      : _saveCrop,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFF6C447),
-                    foregroundColor: veryDarkPurple,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_rounded),
-                  label: Text(
-                    _cropImageReady ? 'Use Product Image' : 'Preparing Image',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontWeight: FontWeight.w700,
-                    ),
                   ),
                 ),
               ),

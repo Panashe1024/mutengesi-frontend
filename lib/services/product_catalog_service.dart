@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -74,41 +75,46 @@ class ProductCatalogService {
   }
 
   Future<ProductApiResult<List<ProductLookupOption>>> fetchCategories({
-    required int branchId,
+    String? branchReference,
   }) {
     return _fetchLookupCollection(
       url: ApiConstants.productCategories,
-      branchId: branchId,
+      branchReference: branchReference,
     );
   }
 
   Future<ProductApiResult<List<ProductLookupOption>>> fetchUnits({
-    required int branchId,
+    String? branchReference,
   }) {
     return _fetchLookupCollection(
       url: ApiConstants.productUnits,
-      branchId: branchId,
+      branchReference: branchReference,
     );
   }
 
   Future<ProductApiResult<List<ProductLookupOption>>> fetchBrands({
-    required int branchId,
+    String? branchReference,
   }) {
     return _fetchLookupCollection(
       url: ApiConstants.productBrands,
-      branchId: branchId,
+      branchReference: branchReference,
     );
   }
 
   Future<ProductApiResult<ProductLookupOption>> createCategory({
-    required int branchId,
+    String? branchReference,
     required String name,
     String? description,
   }) {
+    final branchContext = _branchContextBody(branchReference: branchReference);
+    if (branchContext == null) {
+      return Future.value(_missingBranchContextResult<ProductLookupOption>());
+    }
+
     return _createLookupItem(
       url: ApiConstants.productCategories,
       body: {
-        'branch_id': branchId,
+        ...branchContext,
         'name': name,
         if (description != null && description.trim().isNotEmpty)
           'description': description.trim(),
@@ -117,14 +123,19 @@ class ProductCatalogService {
   }
 
   Future<ProductApiResult<ProductLookupOption>> createBrand({
-    required int branchId,
+    String? branchReference,
     required String name,
     String? description,
   }) {
+    final branchContext = _branchContextBody(branchReference: branchReference);
+    if (branchContext == null) {
+      return Future.value(_missingBranchContextResult<ProductLookupOption>());
+    }
+
     return _createLookupItem(
       url: ApiConstants.productBrands,
       body: {
-        'branch_id': branchId,
+        ...branchContext,
         'name': name,
         if (description != null && description.trim().isNotEmpty)
           'description': description.trim(),
@@ -133,15 +144,20 @@ class ProductCatalogService {
   }
 
   Future<ProductApiResult<ProductLookupOption>> createUnit({
-    required int branchId,
+    String? branchReference,
     required String name,
     required String shortName,
     String? description,
   }) {
+    final branchContext = _branchContextBody(branchReference: branchReference);
+    if (branchContext == null) {
+      return Future.value(_missingBranchContextResult<ProductLookupOption>());
+    }
+
     return _createLookupItem(
       url: ApiConstants.productUnits,
       body: {
-        'branch_id': branchId,
+        ...branchContext,
         'name': name,
         'short_name': shortName,
         if (description != null && description.trim().isNotEmpty)
@@ -151,7 +167,7 @@ class ProductCatalogService {
   }
 
   Future<ProductApiResult<Map<String, dynamic>>> createProduct({
-    required int branchId,
+    String? branchReference,
     required int categoryId,
     required int unitId,
     int? brandId,
@@ -160,27 +176,47 @@ class ProductCatalogService {
     String? barcode,
     String? description,
     String? imagePath,
+    Uint8List? imageBytes,
+    String? imageFileName,
     bool isActive = true,
   }) async {
-    final result = await _sendAuthorizedRequest(
-      method: 'POST',
-      url: ApiConstants.products,
-      body: {
-        'branch_id': branchId,
-        'category_id': categoryId,
-        'unit_id': unitId,
-        if (brandId != null) 'brand_id': brandId,
-        'name': name,
-        if (sku != null && sku.trim().isNotEmpty) 'sku': sku.trim(),
-        if (barcode != null && barcode.trim().isNotEmpty)
-          'barcode': barcode.trim(),
-        if (description != null && description.trim().isNotEmpty)
-          'description': description.trim(),
-        if (imagePath != null && imagePath.trim().isNotEmpty)
-          'image_path': imagePath.trim(),
-        'is_active': isActive,
-      },
-    );
+    final branchContext = _branchContextBody(branchReference: branchReference);
+    if (branchContext == null) {
+      return _missingBranchContextResult<Map<String, dynamic>>();
+    }
+
+    final body = <String, dynamic>{
+      ...branchContext,
+      'category_id': categoryId,
+      'unit_id': unitId,
+      if (brandId != null) 'brand_id': brandId,
+      'name': name,
+      if (sku != null && sku.trim().isNotEmpty) 'sku': sku.trim(),
+      if (barcode != null && barcode.trim().isNotEmpty)
+        'barcode': barcode.trim(),
+      if (description != null && description.trim().isNotEmpty)
+        'description': description.trim(),
+      if (imagePath != null && imagePath.trim().isNotEmpty)
+        'image_path': imagePath.trim(),
+      'is_active': isActive,
+    };
+
+    final result = imageBytes == null || imageBytes.isEmpty
+        ? await _sendAuthorizedRequest(
+            method: 'POST',
+            url: ApiConstants.products,
+            body: body,
+          )
+        : await _sendAuthorizedMultipartRequest(
+            method: 'POST',
+            url: ApiConstants.products,
+            fields: body.map(
+              (key, value) => MapEntry(key, _formatMultipartFieldValue(value)),
+            ),
+            fileFieldName: 'image',
+            fileBytes: imageBytes,
+            fileName: _normalizeImageFileName(imageFileName),
+          );
 
     final data = result.data is Map<String, dynamic>
         ? Map<String, dynamic>.from(result.data as Map<String, dynamic>)
@@ -195,13 +231,49 @@ class ProductCatalogService {
     );
   }
 
+  Future<ProductApiResult<List<ProductCatalogProduct>>> fetchProducts({
+    String? branchReference,
+    String? search,
+    bool cacheBust = false,
+  }) async {
+    final branchContext = _branchContextQuery(branchReference: branchReference);
+    if (branchContext == null) {
+      return _missingBranchContextResult<List<ProductCatalogProduct>>();
+    }
+
+    final queryParameters = <String, String>{
+      ...branchContext,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (cacheBust) '_t': DateTime.now().microsecondsSinceEpoch.toString(),
+    };
+    final uri = Uri.parse(
+      ApiConstants.products,
+    ).replace(queryParameters: queryParameters);
+    final result = await _sendAuthorizedRequest(
+      method: 'GET',
+      url: uri.toString(),
+    );
+    final products = _extractProducts(result.data);
+
+    return ProductApiResult<List<ProductCatalogProduct>>(
+      success: result.success,
+      message: result.message,
+      data: result.success ? products : const <ProductCatalogProduct>[],
+      errors: result.errors,
+      statusCode: result.statusCode,
+    );
+  }
+
   Future<ProductApiResult<List<ProductLookupOption>>> _fetchLookupCollection({
     required String url,
-    required int branchId,
+    String? branchReference,
   }) async {
-    final uri = Uri.parse(
-      url,
-    ).replace(queryParameters: {'branch_id': branchId.toString()});
+    final branchContext = _branchContextQuery(branchReference: branchReference);
+    if (branchContext == null) {
+      return _missingBranchContextResult<List<ProductLookupOption>>();
+    }
+
+    final uri = Uri.parse(url).replace(queryParameters: branchContext);
     final result = await _sendAuthorizedRequest(
       method: 'GET',
       url: uri.toString(),
@@ -247,6 +319,34 @@ class ProductCatalogService {
     );
   }
 
+  Map<String, String>? _branchContextQuery({String? branchReference}) {
+    final normalizedReference = branchReference?.trim();
+    if (normalizedReference != null && normalizedReference.isNotEmpty) {
+      return {'branch_reference': normalizedReference};
+    }
+
+    return null;
+  }
+
+  Map<String, dynamic>? _branchContextBody({String? branchReference}) {
+    final normalizedReference = branchReference?.trim();
+    if (normalizedReference != null && normalizedReference.isNotEmpty) {
+      return {'branch_reference': normalizedReference};
+    }
+
+    return null;
+  }
+
+  ProductApiResult<T> _missingBranchContextResult<T>() {
+    return ProductApiResult<T>(
+      success: false,
+      message: 'A valid branch reference is required.',
+      errors: const {
+        'branch_reference': ['A valid branch reference is required.'],
+      },
+    );
+  }
+
   Future<ProductApiResult<dynamic>> _sendAuthorizedRequest({
     required String method,
     required String url,
@@ -268,6 +368,8 @@ class ProductCatalogService {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
       };
 
       switch (method.toUpperCase()) {
@@ -295,6 +397,77 @@ class ProductCatalogService {
         message: 'Request failed. Please try again.',
       );
     }
+  }
+
+  Future<ProductApiResult<dynamic>> _sendAuthorizedMultipartRequest({
+    required String method,
+    required String url,
+    required Map<String, String> fields,
+    required String fileFieldName,
+    required Uint8List fileBytes,
+    required String fileName,
+  }) async {
+    final token = await _authService.getToken();
+    if (token == null || token.isEmpty) {
+      return const ProductApiResult<dynamic>(
+        success: false,
+        message: 'Not authenticated.',
+        statusCode: 401,
+      );
+    }
+
+    try {
+      final request = http.MultipartRequest(
+        method.toUpperCase(),
+        Uri.parse(url),
+      );
+      request.headers.addAll({
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $token',
+      });
+      request.fields.addAll(fields);
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          fileFieldName,
+          fileBytes,
+          filename: fileName,
+        ),
+      );
+
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _handleResponse(response);
+    } catch (_) {
+      return const ProductApiResult<dynamic>(
+        success: false,
+        message: 'Request failed. Please try again.',
+      );
+    }
+  }
+
+  String _normalizeImageFileName(String? value) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return 'product.jpg';
+    }
+
+    final sanitized = trimmed
+        .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
+        .replaceAll(RegExp(r'\s+'), '_');
+    if (RegExp(
+      r'\.(jpg|jpeg|png|webp)$',
+      caseSensitive: false,
+    ).hasMatch(sanitized)) {
+      return sanitized;
+    }
+    return '$sanitized.jpg';
+  }
+
+  String _formatMultipartFieldValue(dynamic value) {
+    if (value is bool) {
+      return value ? '1' : '0';
+    }
+    return value.toString();
   }
 
   ProductApiResult<dynamic> _handleResponse(http.Response response) {
@@ -398,43 +571,58 @@ class ProductCatalogService {
   List<ProductBranchOption> _extractBranches(dynamic data) {
     final candidates = <ProductBranchOption>[];
 
+    void addBranch(dynamic value, {String? businessName}) {
+      final map = _normalizeMap(value);
+      if (map == null) return;
+      try {
+        final branch = ProductBranchOption.fromJson({
+          ...map,
+          if (businessName != null &&
+              (map['business_name'] == null || map['business'] == null))
+            'business_name': businessName,
+        });
+        candidates.add(branch);
+      } on FormatException {
+        // Ignore unrelated records.
+      }
+    }
+
     void addBranchList(dynamic value, {String? businessName}) {
       if (value is! List) return;
       for (final item in value) {
-        final map = _normalizeMap(item);
-        if (map == null) continue;
-        try {
-          final branch = ProductBranchOption.fromJson({
-            ...map,
-            if (businessName != null &&
-                (map['business_name'] == null || map['business'] == null))
-              'business_name': businessName,
-          });
-          candidates.add(branch);
-        } on FormatException {
-          // Ignore unrelated records.
-        }
+        addBranch(item, businessName: businessName);
       }
     }
 
     addBranchList(data);
+    addBranch(data);
 
     final dataMap = _normalizeMap(data);
     if (dataMap != null) {
+      addBranch(dataMap['branch']);
       addBranchList(dataMap['branches']);
       addBranchList(dataMap['branches_data']);
 
       final nestedData = dataMap['data'];
       addBranchList(nestedData);
+      addBranch(nestedData);
       final nestedMap = _normalizeMap(nestedData);
       if (nestedMap != null) {
+        addBranch(nestedMap['branch']);
         addBranchList(nestedMap['branches']);
         addBranchList(nestedMap['branches_data']);
       }
 
       final user = _normalizeMap(dataMap['user']);
       if (user != null) {
+        addBranch(user['branch']);
         addBranchList(user['branches']);
+      }
+
+      final branchSession = _normalizeMap(dataMap['branch_session']);
+      if (branchSession != null) {
+        addBranch(branchSession['branch']);
+        addBranchList(branchSession['branches']);
       }
 
       final businesses = dataMap['businesses'];
@@ -485,6 +673,52 @@ class ProductCatalogService {
           a.displayLabel.toLowerCase().compareTo(b.displayLabel.toLowerCase()),
     );
     return items;
+  }
+
+  List<ProductCatalogProduct> _extractProducts(dynamic data) {
+    final values = <dynamic>[];
+
+    void addList(dynamic value) {
+      if (value is List) {
+        values.addAll(value);
+      }
+    }
+
+    addList(data);
+
+    final dataMap = _normalizeMap(data);
+    if (dataMap != null) {
+      addList(dataMap['products']);
+      addList(dataMap['items']);
+      addList(dataMap['records']);
+
+      final nestedData = dataMap['data'];
+      addList(nestedData);
+
+      final nestedMap = _normalizeMap(nestedData);
+      if (nestedMap != null) {
+        addList(nestedMap['products']);
+        addList(nestedMap['items']);
+        addList(nestedMap['records']);
+        addList(nestedMap['data']);
+      }
+    }
+
+    final products = <ProductCatalogProduct>[];
+    for (final item in values) {
+      final map = _normalizeMap(item);
+      if (map == null) continue;
+      try {
+        products.add(ProductCatalogProduct.fromJson(map));
+      } on FormatException {
+        // Ignore malformed product records.
+      }
+    }
+
+    products.sort(
+      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+    return products;
   }
 
   Map<String, dynamic>? _normalizeMap(dynamic value) {

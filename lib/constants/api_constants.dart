@@ -1,6 +1,7 @@
 class ApiConstants {
-  static const String host = 'https://mtn-service.varoti.net';
-  static const String baseUrl = '$host/public/api';
+  static const String live = 'https://mtn-service.varoti.net';
+  static const String local = 'http://localhost/mutengesi-service';
+  static const String baseUrl = '$local/public/api';
 
   // Auth endpoints
   static const String register = '$baseUrl/auth/register';
@@ -11,7 +12,8 @@ class ApiConstants {
   static const String login = '$baseUrl/auth/login';
   static const String me = '$baseUrl/auth/me';
   static const String logout = '$baseUrl/auth/logout';
-  static const String owners = '$baseUrl/owners';
+  static const String userDetails = '$baseUrl/user-details';
+  static const String owners = userDetails;
   static const String business = '$baseUrl/businesses';
   static const String branches = '$baseUrl/branches';
   static const String onboardingStatus = '$baseUrl/onboarding/status';

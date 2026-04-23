@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
 import '../utils/website_utils.dart';
+import 'auth_storage.dart';
 
 class AuthService {
   static final AuthService _instance = AuthService._internal();
@@ -24,7 +25,7 @@ class AuthService {
   }
 
   Future<void> deleteToken() async {
-    await _storage.delete(key: _tokenKey);
+    await AuthStorage.clearAuthSession();
   }
 
   // ── Auth ─────────────────────────────────────────────────────────────────
@@ -87,6 +88,7 @@ class AuthService {
       );
     });
     if (result['success'] == true && result['data']?['token'] != null) {
+      await AuthStorage.clearAuthSession();
       await saveToken(result['data']['token']);
     }
     return result;
@@ -161,8 +163,8 @@ class AuthService {
         body: jsonEncode({'email': email, 'password': password}),
       );
     });
-    if (result['success'] == true && result['data']?['token'] != null) {
-      await saveToken(result['data']['token']);
+    if (result['success'] == true) {
+      await _saveAuthSessionFromResult(result);
     }
     return result;
   }
@@ -225,7 +227,7 @@ class AuthService {
   Future<Map<String, dynamic>> getCurrentUser() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    return _performRequest(() {
+    final result = await _performRequest(() {
       return http.get(
         Uri.parse(ApiConstants.me),
         headers: {
@@ -234,11 +236,16 @@ class AuthService {
         },
       );
     });
+    if (result['success'] == true) {
+      await _saveAuthSessionFromResult(result);
+    }
+    return result;
   }
 
   Future<Map<String, dynamic>> logout() async {
     final token = await getToken();
     if (token == null) {
+      await deleteToken();
       return {'success': true, 'message': 'Already logged out'};
     }
     final result = await _performRequest(() {
@@ -256,7 +263,7 @@ class AuthService {
 
   // ── Step 3 – Personal details ─────────────────────────────────────────────
 
-  /// Used by both the standalone owner flow and onboarding step 3.
+  /// Used by both the standalone user-detail flow and onboarding step 3.
   Future<Map<String, dynamic>> createOwner({
     required String firstName,
     required String lastName,
@@ -268,7 +275,7 @@ class AuthService {
     if (token == null) throw Exception('Not authenticated');
     return _performRequest(() {
       return http.post(
-        Uri.parse(ApiConstants.owners),
+        Uri.parse(ApiConstants.userDetails),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
@@ -461,7 +468,7 @@ class AuthService {
   Future<Map<String, dynamic>> confirmOnboarding() async {
     final token = await getToken();
     if (token == null) throw Exception('Not authenticated');
-    return _performRequest(() {
+    final result = await _performRequest(() {
       return http.post(
         Uri.parse(ApiConstants.onboardingConfirm),
         headers: {
@@ -470,6 +477,10 @@ class AuthService {
         },
       );
     });
+    if (result['success'] == true) {
+      await _saveAuthSessionFromResult(result);
+    }
+    return result;
   }
 
   Future<Map<String, dynamic>> finalizeOnboarding({
@@ -603,6 +614,83 @@ class AuthService {
   }
 
   // ── Response handler ──────────────────────────────────────────────────────
+
+  Future<void> _saveAuthSessionFromResult(Map<String, dynamic> result) async {
+    final data = _normalizeMap(result['data']);
+    if (data == null) return;
+
+    final token = _pickOptionalString(data, ['token']);
+    if (token != null) {
+      await saveToken(token);
+    }
+
+    final user = _normalizeMap(data['user']);
+    final branchSession = _normalizeMap(data['branch_session']);
+    final branches =
+        _normalizeMapList(user?['branches']) ??
+        _normalizeMapList(branchSession?['branches']) ??
+        _normalizeMapList(data['branches']);
+    final branch =
+        _normalizeMap(user?['branch']) ??
+        _normalizeMap(data['branch']) ??
+        (branches != null && branches.isNotEmpty ? branches.first : null);
+
+    final role =
+        _pickOptionalString(user ?? const <String, dynamic>{}, ['role']) ??
+        _pickOptionalString(data, ['role']);
+    final branchReference =
+        _pickOptionalString(data, ['branch_reference']) ??
+        _pickOptionalString(branchSession ?? const <String, dynamic>{}, [
+          'branch_reference',
+        ]) ??
+        _pickOptionalString(user ?? const <String, dynamic>{}, [
+          'branch_reference',
+        ]) ??
+        _pickOptionalString(branch ?? const <String, dynamic>{}, [
+          'branch_reference',
+        ]);
+    final branchId =
+        _pickInt(data, ['branch_id']) ??
+        _pickInt(branchSession ?? const <String, dynamic>{}, ['branch_id']) ??
+        _pickInt(user ?? const <String, dynamic>{}, ['branch_id']) ??
+        _pickInt(branch ?? const <String, dynamic>{}, ['branch_id', 'id']);
+
+    if (user == null &&
+        role == null &&
+        branchReference == null &&
+        branchId == null &&
+        branch == null &&
+        branches == null) {
+      return;
+    }
+
+    await AuthStorage.saveAuthSession(
+      user: user,
+      role: role,
+      branchReference: branchReference,
+      branchId: branchId,
+      branch: branch,
+      branches: branches,
+    );
+  }
+
+  Map<String, dynamic>? _normalizeMap(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+    if (value is Map) {
+      return value.map((key, item) => MapEntry(key.toString(), item));
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>>? _normalizeMapList(dynamic value) {
+    if (value is! List) return null;
+    return value
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
 
   Future<Map<String, dynamic>> _performRequest(
     Future<http.Response> Function() request,

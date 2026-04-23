@@ -10,9 +10,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import '../constants/api_constants.dart';
 import '../constants/colors.dart';
 import '../models/product_catalog_models.dart';
 import '../services/auth_service.dart';
+import '../services/auth_storage.dart';
 import '../services/bluetooth_barcode_bridge_service.dart';
 import '../services/product_catalog_service.dart';
 import '../services/scan_sound_service.dart';
@@ -27,6 +29,7 @@ enum HomeSection {
   overview,
   receive,
   register,
+  products,
   returns,
   invoices,
   quotations,
@@ -81,6 +84,7 @@ class _BranchData {
     required this.totalSales,
     required this.region,
     required this.color,
+    this.reference,
   });
 
   final String name;
@@ -88,6 +92,7 @@ class _BranchData {
   final String totalSales;
   final String region;
   final Color color;
+  final String? reference;
 }
 
 class _MapBranchPoint {
@@ -156,6 +161,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const LatLng _campaignMapCenter = LatLng(-19.0, 30.0);
   static const double _campaignMapZoom = 5.8;
+  static const Duration _productsLiveRefreshInterval = Duration(seconds: 2);
 
   HomeSection section = HomeSection.overview;
   bool productsOpen = false;
@@ -175,13 +181,20 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _productNameController = TextEditingController();
   final TextEditingController _barcodeController = TextEditingController();
   final TextEditingController _skuController = TextEditingController();
+  final TextEditingController _categoryController = TextEditingController();
   final TextEditingController _brandController = TextEditingController();
   final TextEditingController _unitController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
+  final TextEditingController _productSearchController =
+      TextEditingController();
+  final ScrollController _productsHorizontalScrollController =
+      ScrollController();
   StreamSubscription<BluetoothBridgeState>? _bridgeStateSubscription;
   StreamSubscription<String>? _bridgeBarcodeSubscription;
+  Timer? _productsLiveRefreshTimer;
   Uint8List? _productPhotoBytes;
   String? _productPhotoLabel;
+  String? _productPhotoFileName;
   ProductBranchOption? _selectedProductBranch;
   ProductLookupOption? _selectedCategoryOption;
   ProductLookupOption? _selectedBrandOption;
@@ -193,10 +206,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<ProductLookupOption> _categoryOptions = const <ProductLookupOption>[];
   List<ProductLookupOption> _brandOptions = const <ProductLookupOption>[];
   List<ProductLookupOption> _unitOptions = const <ProductLookupOption>[];
+  List<ProductCatalogProduct> _products = const <ProductCatalogProduct>[];
   Map<String, List<String>> _productFieldErrors =
       const <String, List<String>>{};
-  String? _productRegisterNotice;
-  bool _lastProductActionSucceeded = false;
   bool _isLoadingBridgePeers = false;
   bool _isLoadingProductContext = false;
   bool _isLoadingProductLookups = false;
@@ -204,7 +216,16 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isCreatingCategory = false;
   bool _isCreatingBrand = false;
   bool _isCreatingUnit = false;
+  bool _isLoadingProducts = false;
+  bool _isRefreshingProductsInBackground = false;
   bool _isRunningBridgeAction = false;
+  int _productsLoadRequestId = 0;
+  int _productsImageRefreshToken = 0;
+  int _productsPage = 0;
+  int? _productsPageSizeOverride;
+  String _productsSortKey = 'name';
+  bool _productsSortAscending = true;
+  String? _productsError;
   String? _selectedBridgeAddress;
   String? _lastMobileBridgeBarcode;
   String? _lastDesktopBridgeBarcode;
@@ -443,9 +464,48 @@ class _HomeScreenState extends State<HomeScreen> {
         unawaited(_bluetoothBridge.refresh());
       }
     }
+    if (next == HomeSection.products) {
+      _startProductsLiveRefresh();
+      unawaited(_loadProductsForActiveBranch());
+    } else {
+      _stopProductsLiveRefresh();
+    }
     if (Scaffold.maybeOf(context)?.isDrawerOpen ?? false) {
       Navigator.of(context).pop();
     }
+  }
+
+  void _startProductsLiveRefresh() {
+    if (_productsLiveRefreshTimer != null) return;
+    _productsLiveRefreshTimer = Timer.periodic(_productsLiveRefreshInterval, (
+      _,
+    ) {
+      if (!mounted || section != HomeSection.products) return;
+      unawaited(
+        _loadProductsForActiveBranch(showLoading: false, resetPage: false),
+      );
+    });
+  }
+
+  void _stopProductsLiveRefresh() {
+    _productsLiveRefreshTimer?.cancel();
+    _productsLiveRefreshTimer = null;
+  }
+
+  void _ensureProductsLiveRefresh() {
+    if (_productsLiveRefreshTimer != null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          section != HomeSection.products ||
+          _productsLiveRefreshTimer != null) {
+        return;
+      }
+      _startProductsLiveRefresh();
+      unawaited(
+        _loadProductsForActiveBranch(showLoading: false, resetPage: false),
+      );
+    });
   }
 
   Future<void> _loadScanSoundSettings() async {
@@ -485,6 +545,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isProductSection(HomeSection section) {
     return section == HomeSection.receive ||
         section == HomeSection.register ||
+        section == HomeSection.products ||
         section == HomeSection.returns ||
         section == HomeSection.invoices ||
         section == HomeSection.quotations ||
@@ -674,6 +735,7 @@ class _HomeScreenState extends State<HomeScreen> {
         totalSales: '',
         region: '',
         color: _branchAccentForIndex(index),
+        reference: branch.branchReference,
       );
     });
   }
@@ -691,9 +753,15 @@ class _HomeScreenState extends State<HomeScreen> {
     return palette[index % palette.length];
   }
 
-  ProductBranchOption? _findProductBranchByName(String name) {
-    final normalized = name.trim().toLowerCase();
+  ProductBranchOption? _findProductBranchByReferenceOrName(String value) {
+    final normalized = value.trim().toLowerCase();
     for (final branch in _productBranchOptions) {
+      final branchReference = branch.branchReference?.trim().toLowerCase();
+      if (branchReference != null &&
+          branchReference.isNotEmpty &&
+          branchReference == normalized) {
+        return branch;
+      }
       if (branch.name.trim().toLowerCase() == normalized) {
         return branch;
       }
@@ -701,9 +769,29 @@ class _HomeScreenState extends State<HomeScreen> {
     return null;
   }
 
-  ProductBranchOption _resolveInitialProductBranch(
+  Future<ProductBranchOption> _resolveInitialProductBranch(
     List<ProductBranchOption> branches,
-  ) {
+  ) async {
+    final activeBranchReference = (await AuthStorage.getActiveBranchReference())
+        ?.toLowerCase();
+    if (activeBranchReference != null && activeBranchReference.isNotEmpty) {
+      for (final branch in branches) {
+        if (branch.branchReference?.trim().toLowerCase() ==
+            activeBranchReference) {
+          return branch;
+        }
+      }
+    }
+
+    final activeBranchId = await AuthStorage.getActiveBranchId();
+    if (activeBranchId != null) {
+      for (final branch in branches) {
+        if (branch.id == activeBranchId) {
+          return branch;
+        }
+      }
+    }
+
     final normalizedCurrent = currentBranch.trim().toLowerCase();
     ProductBranchOption? currentMatch;
     for (final branch in branches) {
@@ -718,8 +806,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _initializeProductRegister() async {
     setState(() {
       _isLoadingProductContext = true;
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = false;
     });
 
     final branchResult = await _productCatalogService.fetchBranches();
@@ -734,37 +820,41 @@ class _HomeScreenState extends State<HomeScreen> {
         _brandOptions = const <ProductLookupOption>[];
         _unitOptions = const <ProductLookupOption>[];
         _isLoadingProductContext = false;
-        _productRegisterNotice = branchResult.message;
-        _lastProductActionSucceeded = false;
       });
       return;
     }
 
-    final initialBranch = _resolveInitialProductBranch(branchOptions);
+    final initialBranch = await _resolveInitialProductBranch(branchOptions);
     setState(() {
       _productBranchOptions = branchOptions;
       _selectedProductBranch = initialBranch;
       currentBranch = initialBranch.name;
-      _productFieldErrors = _withoutProductErrors(const ['branch_id']);
-      _productRegisterNotice = null;
+      _productFieldErrors = _withoutProductErrors(const [
+        'branch_id',
+        'branch_reference',
+      ]);
     });
 
+    await _saveActiveProductBranch(initialBranch);
     await _loadProductLookupsForBranch(
       branch: initialBranch,
       clearSelections: true,
-      keepNotice: true,
     );
     if (!mounted) return;
 
     setState(() {
       _isLoadingProductContext = false;
     });
+
+    if (section == HomeSection.products) {
+      _startProductsLiveRefresh();
+      unawaited(_loadProductsForActiveBranch());
+    }
   }
 
   Future<void> _loadProductLookupsForBranch({
     ProductBranchOption? branch,
     bool clearSelections = false,
-    bool keepNotice = false,
   }) async {
     final activeBranch = branch ?? _selectedProductBranch;
     if (activeBranch == null) return;
@@ -776,20 +866,23 @@ class _HomeScreenState extends State<HomeScreen> {
         'brand_id',
         'unit_id',
         'branch_id',
+        'branch_reference',
       ]);
       if (clearSelections) {
         _clearLookupSelections();
       }
-      if (!keepNotice) {
-        _productRegisterNotice = null;
-        _lastProductActionSucceeded = false;
-      }
     });
 
     final results = await Future.wait<dynamic>([
-      _productCatalogService.fetchCategories(branchId: activeBranch.id),
-      _productCatalogService.fetchBrands(branchId: activeBranch.id),
-      _productCatalogService.fetchUnits(branchId: activeBranch.id),
+      _productCatalogService.fetchCategories(
+        branchReference: activeBranch.branchReference,
+      ),
+      _productCatalogService.fetchBrands(
+        branchReference: activeBranch.branchReference,
+      ),
+      _productCatalogService.fetchUnits(
+        branchReference: activeBranch.branchReference,
+      ),
     ]);
     if (!mounted) return;
 
@@ -826,16 +919,109 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedCategoryOption = nextCategory;
       _selectedBrandOption = nextBrand;
       _selectedUnitOption = nextUnit;
+      _categoryController.text = nextCategory?.displayLabel ?? '';
       _brandController.text = nextBrand?.displayLabel ?? '';
       _unitController.text = nextUnit?.displayLabel ?? '';
       _isLoadingProductLookups = false;
-      if (failedMessages.isNotEmpty) {
-        _productRegisterNotice = failedMessages.join('\n');
-        _lastProductActionSucceeded = false;
-      } else if (!keepNotice) {
-        _productRegisterNotice = null;
+    });
+
+    if (failedMessages.isNotEmpty) {
+      _showTransientMessage(failedMessages.join('\n'));
+    }
+  }
+
+  Future<void> _loadProductsForActiveBranch({
+    String? search,
+    bool showLoading = true,
+    bool resetPage = true,
+  }) async {
+    if (!showLoading &&
+        (_isLoadingProducts || _isRefreshingProductsInBackground)) {
+      return;
+    }
+
+    final branch = _selectedProductBranch;
+    final branchReference = branch?.branchReference?.trim();
+    if (branchReference == null || branchReference.isEmpty) {
+      if (_isLoadingProductContext) return;
+      setState(() {
+        _products = const <ProductCatalogProduct>[];
+        _productsError = 'A valid branch reference is required.';
+        _isLoadingProducts = false;
+        _productsPage = 0;
+      });
+      return;
+    }
+
+    final requestId = ++_productsLoadRequestId;
+    if (showLoading) {
+      setState(() {
+        _isLoadingProducts = true;
+        _productsError = null;
+      });
+    } else {
+      _isRefreshingProductsInBackground = true;
+    }
+
+    final result = await _productCatalogService.fetchProducts(
+      branchReference: branchReference,
+      search: search,
+      cacheBust: true,
+    );
+    if (!mounted || requestId != _productsLoadRequestId) {
+      if (!showLoading) {
+        _isRefreshingProductsInBackground = false;
+      }
+      return;
+    }
+
+    final nextProducts = result.data ?? const <ProductCatalogProduct>[];
+    final productsChanged =
+        _productListSignature(_products) != _productListSignature(nextProducts);
+
+    setState(() {
+      if (showLoading) {
+        _isLoadingProducts = false;
+      } else {
+        _isRefreshingProductsInBackground = false;
+      }
+      if (result.success) {
+        if (productsChanged) {
+          _productsImageRefreshToken++;
+        }
+        _products = nextProducts;
+        _productsError = null;
+        if (resetPage) {
+          _productsPage = 0;
+        }
+      } else if (showLoading) {
+        _products = nextProducts;
+        _productsError = result.message;
+        if (resetPage) {
+          _productsPage = 0;
+        }
       }
     });
+  }
+
+  String _productListSignature(List<ProductCatalogProduct> products) {
+    return products
+        .map(
+          (product) => [
+            product.id,
+            product.name,
+            product.sku,
+            product.barcode,
+            product.categoryName,
+            product.brandName,
+            product.unitName,
+            product.description,
+            product.imageUrl,
+            product.imagePath,
+            product.isActive,
+          ].join('|'),
+        )
+        .join('\n');
   }
 
   ProductLookupOption? _matchLookupById(
@@ -855,6 +1041,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _selectedCategoryOption = null;
     _selectedBrandOption = null;
     _selectedUnitOption = null;
+    _categoryController.clear();
     _brandController.clear();
     _unitController.clear();
   }
@@ -886,6 +1073,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return errors.first;
   }
 
+  String? get _branchContextErrorText {
+    return _productErrorText('branch_reference') ??
+        _productErrorText('branch_id');
+  }
+
   void _clearProductInputFields({bool clearLookups = true}) {
     _productNameController.clear();
     _barcodeController.clear();
@@ -893,6 +1085,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _descriptionController.clear();
     _productPhotoBytes = null;
     _productPhotoLabel = null;
+    _productPhotoFileName = null;
     if (clearLookups) {
       _clearLookupSelections();
     }
@@ -902,9 +1095,18 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _clearProductInputFields(clearLookups: true);
       _productFieldErrors = const <String, List<String>>{};
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = false;
     });
+  }
+
+  Future<void> _saveActiveProductBranch(ProductBranchOption branch) async {
+    final branchReference = branch.branchReference?.trim();
+    if (branchReference == null || branchReference.isEmpty) return;
+
+    await AuthStorage.saveActiveBranch(
+      branchReference: branchReference,
+      branchId: branch.id,
+      branch: branch.toJson(),
+    );
   }
 
   Future<void> _handleProductBranchSelection(ProductBranchOption branch) async {
@@ -916,15 +1118,18 @@ class _HomeScreenState extends State<HomeScreen> {
       _clearProductInputFields(clearLookups: true);
       _productFieldErrors = _withoutProductErrors(const [
         'branch_id',
+        'branch_reference',
         'category_id',
         'brand_id',
         'unit_id',
       ]);
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = false;
     });
 
+    await _saveActiveProductBranch(branch);
     await _loadProductLookupsForBranch(branch: branch, clearSelections: true);
+    if (section == HomeSection.products) {
+      unawaited(_loadProductsForActiveBranch());
+    }
   }
 
   Future<void> _pickProductBranch() async {
@@ -962,7 +1167,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final localErrors = <String, List<String>>{};
     if (branch == null) {
-      localErrors['branch_id'] = <String>['Select a branch.'];
+      localErrors['branch_reference'] = <String>['Select a branch.'];
     }
     if (name.isEmpty) {
       localErrors['name'] = <String>['Enter a product name.'];
@@ -977,8 +1182,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (localErrors.isNotEmpty) {
       setState(() {
         _productFieldErrors = localErrors;
-        _productRegisterNotice = 'Complete the required fields and try again.';
-        _lastProductActionSucceeded = false;
       });
       return;
     }
@@ -986,12 +1189,10 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isSubmittingProduct = true;
       _productFieldErrors = const <String, List<String>>{};
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = false;
     });
 
     final result = await _productCatalogService.createProduct(
-      branchId: branch!.id,
+      branchReference: branch!.branchReference,
       categoryId: category!.id,
       unitId: unit!.id,
       brandId: _selectedBrandOption?.id,
@@ -999,14 +1200,14 @@ class _HomeScreenState extends State<HomeScreen> {
       sku: sku.isEmpty ? null : sku,
       barcode: barcode.isEmpty ? null : barcode,
       description: description.isEmpty ? null : description,
+      imageBytes: _productPhotoBytes,
+      imageFileName: _productPhotoFileName,
     );
     if (!mounted) return;
 
     if (result.success && result.data != null) {
       setState(() {
         _isSubmittingProduct = false;
-        _productRegisterNotice = null;
-        _lastProductActionSucceeded = true;
         _clearProductInputFields(clearLookups: true);
       });
       await _showProductActionDialog(
@@ -1019,8 +1220,6 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isSubmittingProduct = false;
       _productFieldErrors = result.errors;
-      _productRegisterNotice = result.message;
-      _lastProductActionSucceeded = false;
     });
     _showTransientMessage(result.message);
   }
@@ -1972,14 +2171,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _bridgeStateSubscription?.cancel();
     _bridgeBarcodeSubscription?.cancel();
+    _stopProductsLiveRefresh();
     unawaited(_bluetoothBridge.stopPolling());
     _campaignMapController.dispose();
     _productNameController.dispose();
     _barcodeController.dispose();
     _skuController.dispose();
+    _categoryController.dispose();
     _brandController.dispose();
     _unitController.dispose();
     _descriptionController.dispose();
+    _productSearchController.dispose();
+    _productsHorizontalScrollController.dispose();
     super.dispose();
   }
 
@@ -2361,6 +2564,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 8),
                   _subNavTile(
+                    label: 'Products',
+                    selected: section == HomeSection.products,
+                    onTap: () => select(HomeSection.products),
+                  ),
+                  const SizedBox(height: 8),
+                  _subNavTile(
                     label: 'Receive',
                     selected: section == HomeSection.receive,
                     onTap: () => select(HomeSection.receive),
@@ -2396,6 +2605,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     Icons.add_box_rounded,
                     section == HomeSection.register,
                     () => select(HomeSection.register),
+                  ),
+                  const SizedBox(height: 8),
+                  _miniChildTile(
+                    Icons.inventory_rounded,
+                    section == HomeSection.products,
+                    () => select(HomeSection.products),
                   ),
                   const SizedBox(height: 8),
                   _miniChildTile(
@@ -2752,16 +2967,17 @@ class _HomeScreenState extends State<HomeScreen> {
       elevation: 10,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       onSelected: (value) {
-        setState(() => currentBranch = value);
-        final branch = _findProductBranchByName(value);
+        final branch = _findProductBranchByReferenceOrName(value);
         if (branch != null) {
           unawaited(_handleProductBranchSelection(branch));
+        } else {
+          setState(() => currentBranch = value);
         }
       },
       itemBuilder: (context) => branchItems
           .map(
             (branch) => PopupMenuItem<String>(
-              value: branch.name,
+              value: branch.reference ?? branch.name,
               child: Row(
                 children: [
                   Container(
@@ -3265,6 +3481,8 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       case HomeSection.register:
         return _registerProductsSection(mobile);
+      case HomeSection.products:
+        return _productsSection(mobile);
       case HomeSection.returns:
         return _moduleSection(
           mobile: mobile,
@@ -6089,6 +6307,1216 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _productsSection(bool mobile) {
+    _ensureProductsLiveRefresh();
+
+    final filteredProductCount = _filteredSortedProducts.length;
+    final hasSearch = _productSearchController.text.trim().isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _productsHeaderCard(mobile),
+        const SizedBox(height: 18),
+        _panel(
+          title: 'Product List',
+          subtitle: 'Branch catalog and product images',
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: vibrantOrange.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              hasSearch
+                  ? '$filteredProductCount of ${_products.length}'
+                  : '${_products.length} items',
+              style: GoogleFonts.inter(
+                color: vibrantOrange,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          child: Column(
+            children: [
+              _productsToolbar(),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final desktopTable = _isDesktopLikePlatform;
+                  final useCards = !desktopTable;
+                  final tabletCards =
+                      useCards &&
+                      constraints.maxWidth >= 700 &&
+                      constraints.maxWidth < 1080;
+                  return _productsResults(
+                    useCards: useCards,
+                    tablet: tabletCards,
+                    cardColumns: tabletCards ? 2 : 1,
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _productsResults({
+    required bool useCards,
+    required bool tablet,
+    required int cardColumns,
+  }) {
+    if (_productsError != null) {
+      return _productListNotice(_productsError!);
+    }
+
+    if (_isLoadingProducts && _products.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 34),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_products.isEmpty) {
+      return _productListNotice('No products found for this branch.');
+    }
+
+    final filteredProducts = _filteredSortedProducts;
+    if (filteredProducts.isEmpty) {
+      return _productListNotice('No products match this search.');
+    }
+
+    final pageSize = _productsPageSize(
+      useCards: useCards,
+      tablet: tablet,
+      cardColumns: cardColumns,
+    );
+    final totalPages = _productsTotalPages(pageSize, filteredProducts);
+    final safePage = _productsPage.clamp(0, totalPages - 1).toInt();
+    final pageItems = _productsPageItems(pageSize, safePage, filteredProducts);
+
+    if (safePage != _productsPage) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _productsPage = safePage);
+      });
+    }
+
+    return Column(
+      children: [
+        useCards
+            ? _productsCardList(pageItems, columns: cardColumns)
+            : _productsTable(pageItems),
+        const SizedBox(height: 16),
+        _productsPagination(
+          pageSize: pageSize,
+          page: safePage,
+          totalPages: totalPages,
+          totalItems: filteredProducts.length,
+        ),
+      ],
+    );
+  }
+
+  int _productsPageSize({
+    required bool useCards,
+    required bool tablet,
+    required int cardColumns,
+  }) {
+    if (_productsPageSizeOverride != null) return _productsPageSizeOverride!;
+    if (useCards) return cardColumns > 1 ? 6 : 4;
+    if (tablet) return 6;
+    return 8;
+  }
+
+  int _productsTotalPages(int pageSize, [List<ProductCatalogProduct>? source]) {
+    final products = source ?? _filteredSortedProducts;
+    if (products.isEmpty) return 1;
+    return ((products.length - 1) ~/ pageSize) + 1;
+  }
+
+  List<ProductCatalogProduct> _productsPageItems(
+    int pageSize,
+    int page, [
+    List<ProductCatalogProduct>? source,
+  ]) {
+    final products = source ?? _filteredSortedProducts;
+    final start = page * pageSize;
+    final end = (start + pageSize).clamp(0, products.length);
+    if (start >= products.length) return const <ProductCatalogProduct>[];
+    return products.sublist(start, end);
+  }
+
+  List<ProductCatalogProduct> get _filteredSortedProducts {
+    final query = _productSearchController.text.trim().toLowerCase();
+    final products = query.isEmpty
+        ? List<ProductCatalogProduct>.from(_products)
+        : _products
+              .where((product) => _productSearchText(product).contains(query))
+              .toList();
+
+    products.sort((a, b) {
+      final comparison = _productSortValue(
+        a,
+        _productsSortKey,
+      ).compareTo(_productSortValue(b, _productsSortKey));
+      return _productsSortAscending ? comparison : -comparison;
+    });
+    return products;
+  }
+
+  String _productSearchText(ProductCatalogProduct product) {
+    return [
+      product.name,
+      product.sku,
+      product.barcode,
+      product.categoryName,
+      product.brandName,
+      product.unitName,
+      product.description,
+      product.branchReference,
+    ].whereType<String>().join(' ').toLowerCase();
+  }
+
+  String _productSortValue(ProductCatalogProduct product, String key) {
+    return switch (key) {
+      'sku' => product.sku?.trim().toLowerCase() ?? '',
+      'barcode' => product.barcode?.trim().toLowerCase() ?? '',
+      'category' => product.categoryName?.trim().toLowerCase() ?? '',
+      'brand' => product.brandName?.trim().toLowerCase() ?? '',
+      'unit' => product.unitName?.trim().toLowerCase() ?? '',
+      'status' => product.isActive ? 'active' : 'inactive',
+      _ => product.name.trim().toLowerCase(),
+    };
+  }
+
+  Widget _productsHeaderCard(bool mobile) {
+    final branchLabel = _selectedProductBranch?.displayLabel ?? 'No branch';
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.all(mobile ? 20 : 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [veryDarkPurple, deepPurple, vibrantOrange],
+          ),
+        ),
+        child: Stack(
+          children: [
+            const Positioned.fill(
+              child: CustomPaint(painter: _FabricTexturePainter(onDark: true)),
+            ),
+            Positioned(
+              right: -36,
+              top: -28,
+              child: Transform.rotate(
+                angle: -0.24,
+                child: Container(
+                  width: 220,
+                  height: 104,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(34),
+                    color: Colors.white.withValues(alpha: 0.06),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -42,
+              bottom: -34,
+              child: Transform.rotate(
+                angle: 0.2,
+                child: Container(
+                  width: 240,
+                  height: 108,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(38),
+                    color: Colors.white.withValues(alpha: 0.05),
+                  ),
+                ),
+              ),
+            ),
+            mobile
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _productsHeaderText(branchLabel, mobile),
+                      const SizedBox(height: 18),
+                      _productsHeaderRefreshButton(expanded: true),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _productsHeaderText(branchLabel, mobile)),
+                      const SizedBox(width: 18),
+                      _productsHeaderRefreshButton(),
+                    ],
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _productsHeaderText(String branchLabel, bool mobile) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            'Branch Products',
+            style: GoogleFonts.inter(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Products',
+          style: GoogleFonts.poppins(
+            color: Colors.white,
+            fontSize: mobile ? 26 : 32,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Browse every item saved under $branchLabel, including product pictures, SKU, barcode, and catalog links.',
+          style: GoogleFonts.inter(color: white80, height: 1.5),
+        ),
+      ],
+    );
+  }
+
+  Widget _productsHeaderRefreshButton({bool expanded = false}) {
+    final button = FilledButton.icon(
+      onPressed: _isLoadingProducts
+          ? null
+          : () => unawaited(_loadProductsForActiveBranch()),
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white,
+        disabledBackgroundColor: Colors.white.withValues(alpha: 0.68),
+        foregroundColor: deepPurple,
+        disabledForegroundColor: deepPurple.withValues(alpha: 0.5),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      icon: _isLoadingProducts
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.refresh_rounded, size: 18),
+      label: Text(
+        'Refresh',
+        style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+      ),
+    );
+
+    return expanded ? SizedBox(width: double.infinity, child: button) : button;
+  }
+
+  Widget _productsToolbar() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final sortWidth = compact ? 176.0 : 190.0;
+        final pageSizeWidth = compact ? 132.0 : 150.0;
+
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _productsSearchField(),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: _productsSortMenu()),
+                  const SizedBox(width: 8),
+                  _productsSortDirectionButton(),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: pageSizeWidth,
+                    child: _productsPageSizeMenu(),
+                  ),
+                ],
+              ),
+            ],
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _productsSearchField()),
+            const SizedBox(width: 12),
+            SizedBox(width: sortWidth, child: _productsSortMenu()),
+            const SizedBox(width: 8),
+            _productsSortDirectionButton(),
+            const SizedBox(width: 10),
+            SizedBox(width: pageSizeWidth, child: _productsPageSizeMenu()),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _productsSearchField() {
+    return TextField(
+      controller: _productSearchController,
+      textInputAction: TextInputAction.search,
+      onChanged: (_) => setState(() => _productsPage = 0),
+      onSubmitted: (_) => setState(() => _productsPage = 0),
+      decoration: InputDecoration(
+        hintText: 'Filter products',
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: _productSearchController.text.trim().isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () {
+                  _productSearchController.clear();
+                  setState(() => _productsPage = 0);
+                },
+              ),
+        filled: true,
+        fillColor: const Color(0xFFFFFCF7),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: deepPurple.withValues(alpha: 0.12)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: deepPurple.withValues(alpha: 0.12)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: deepPurple, width: 1.6),
+        ),
+      ),
+    );
+  }
+
+  Widget _productsSortMenu() {
+    return _productsDropdown<String>(
+      value: _productsSortKey,
+      items: const {
+        'name': 'Name',
+        'sku': 'SKU',
+        'barcode': 'Barcode',
+        'category': 'Category',
+        'brand': 'Brand',
+        'unit': 'Unit',
+        'status': 'Status',
+      },
+      onChanged: (value) {
+        if (value == null) return;
+        setState(() {
+          _productsSortKey = value;
+          _productsPage = 0;
+        });
+      },
+    );
+  }
+
+  Widget _productsPageSizeMenu() {
+    return _productsDropdown<int>(
+      value: _productsPageSizeOverride ?? 8,
+      items: const {
+        4: '4 / page',
+        6: '6 / page',
+        8: '8 / page',
+        12: '12 / page',
+        20: '20 / page',
+      },
+      onChanged: (value) {
+        if (value == null) return;
+        setState(() {
+          _productsPageSizeOverride = value;
+          _productsPage = 0;
+        });
+      },
+    );
+  }
+
+  Widget _productsDropdown<T>({
+    required T value,
+    required Map<T, String> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return DropdownButtonFormField<T>(
+      initialValue: value,
+      onChanged: onChanged,
+      isExpanded: true,
+      decoration: InputDecoration(
+        filled: true,
+        fillColor: const Color(0xFFFFFCF7),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: deepPurple.withValues(alpha: 0.12)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: deepPurple.withValues(alpha: 0.12)),
+        ),
+      ),
+      items: items.entries
+          .map(
+            (entry) => DropdownMenuItem<T>(
+              value: entry.key,
+              child: Text(
+                entry.value,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(
+                  color: veryDarkPurple,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _productsSortDirectionButton() {
+    return Tooltip(
+      message: _productsSortAscending ? 'Ascending' : 'Descending',
+      child: FilledButton(
+        onPressed: () {
+          setState(() {
+            _productsSortAscending = !_productsSortAscending;
+            _productsPage = 0;
+          });
+        },
+        style: FilledButton.styleFrom(
+          backgroundColor: deepPurple,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(48, 48),
+          padding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+        child: Icon(
+          _productsSortAscending
+              ? Icons.arrow_upward_rounded
+              : Icons.arrow_downward_rounded,
+          size: 20,
+        ),
+      ),
+    );
+  }
+
+  Widget _productListNotice(String message) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F3EC),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.inventory_2_rounded, color: deepPurple),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              message,
+              style: GoogleFonts.inter(
+                color: veryDarkPurple.withValues(alpha: 0.65),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _productsCardList(
+    List<ProductCatalogProduct> products, {
+    required int columns,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useGrid = columns > 1 && constraints.maxWidth >= 680;
+        if (!useGrid) {
+          return Column(
+            children: List<Widget>.generate(products.length, (index) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _productMobileCard(products[index], index: index),
+              );
+            }),
+          );
+        }
+
+        const gap = 12.0;
+        final cardWidth = (constraints.maxWidth - gap) / 2;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: List<Widget>.generate(products.length, (index) {
+            return SizedBox(
+              width: cardWidth,
+              child: _productMobileCard(products[index], index: index),
+            );
+          }),
+        );
+      },
+    );
+  }
+
+  Color _productCardAccent(int index) {
+    const palette = <Color>[
+      Color(0xFF0EA5E9),
+      Color(0xFF22C55E),
+      Color(0xFFF97316),
+      Color(0xFF8B5CF6),
+      Color(0xFF14B8A6),
+      Color(0xFFE11D48),
+    ];
+    return palette[index % palette.length];
+  }
+
+  Widget _productMobileCard(
+    ProductCatalogProduct product, {
+    required int index,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 360;
+        final imageSize = narrow ? 88.0 : 104.0;
+        final accent = _productCardAccent(index);
+
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color.lerp(Colors.white, accent, 0.055)!, Colors.white],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: accent.withValues(alpha: 0.16)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0C000000),
+                blurRadius: 18,
+                offset: Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                left: 0,
+                top: 6,
+                bottom: 6,
+                child: Container(
+                  width: 4,
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _productThumbnail(product, size: imageSize),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _productCardDetails(product, accent: accent),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _productCardDetails(ProductCatalogProduct product, {Color? accent}) {
+    final chipAccent = accent ?? deepPurple;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                product.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  color: veryDarkPurple,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _productStatusPill(product.isActive),
+          ],
+        ),
+        if (product.description?.trim().isNotEmpty == true) ...[
+          const SizedBox(height: 5),
+          Text(
+            product.description!.trim(),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(
+              color: veryDarkPurple.withValues(alpha: 0.48),
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _productInfoChip('SKU', product.sku, accent: chipAccent),
+            _productInfoChip('Barcode', product.barcode, accent: chipAccent),
+            _productInfoChip(
+              'Category',
+              product.categoryName,
+              accent: chipAccent,
+            ),
+            _productInfoChip('Brand', product.brandName, accent: chipAccent),
+            _productInfoChip('Unit', product.unitName, accent: chipAccent),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _productInfoChip(String label, String? value, {Color? accent}) {
+    final text = value?.trim();
+    final chipAccent = accent ?? deepPurple;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 190),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: chipAccent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          '$label: ${text == null || text.isEmpty ? '-' : text}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.inter(
+            color: veryDarkPurple.withValues(alpha: 0.72),
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _productsPagination({
+    required int pageSize,
+    required int page,
+    required int totalPages,
+    required int totalItems,
+  }) {
+    final start = totalItems == 0 ? 0 : (page * pageSize) + 1;
+    final end = ((page + 1) * pageSize).clamp(0, totalItems);
+
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Showing $start-$end of $totalItems',
+            style: GoogleFonts.inter(
+              color: veryDarkPurple.withValues(alpha: 0.52),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        _paginationButton(
+          icon: Icons.chevron_left_rounded,
+          label: 'Previous page',
+          enabled: page > 0,
+          onTap: () => setState(() => _productsPage--),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          constraints: const BoxConstraints(minWidth: 78),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8F3EC),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
+          ),
+          child: Text(
+            '${page + 1} / $totalPages',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.spaceGrotesk(
+              color: veryDarkPurple,
+              fontWeight: FontWeight.w800,
+              fontSize: 12,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _paginationButton(
+          icon: Icons.chevron_right_rounded,
+          label: 'Next page',
+          enabled: page < totalPages - 1,
+          onTap: () => setState(() => _productsPage++),
+        ),
+      ],
+    );
+  }
+
+  Widget _paginationButton({
+    required IconData icon,
+    required String label,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: label,
+      child: FilledButton(
+        onPressed: enabled ? onTap : null,
+        style: FilledButton.styleFrom(
+          backgroundColor: deepPurple,
+          disabledBackgroundColor: deepPurple.withValues(alpha: 0.16),
+          foregroundColor: Colors.white,
+          disabledForegroundColor: deepPurple.withValues(alpha: 0.42),
+          minimumSize: const Size(42, 42),
+          padding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        child: Icon(icon, size: 22),
+      ),
+    );
+  }
+
+  Widget _productsTable(List<ProductCatalogProduct> products) {
+    const columnWidths = <double>[270, 112, 126, 152, 166, 146, 112, 72];
+    final tableWidth = columnWidths.fold<double>(0, (sum, item) => sum + item);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xFFE8ECF2)),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x08000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Scrollbar(
+          controller: _productsHorizontalScrollController,
+          thumbVisibility: true,
+          trackVisibility: true,
+          child: SingleChildScrollView(
+            controller: _productsHorizontalScrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableWidth,
+              child: Column(
+                children: [
+                  _productsTableHeader(columnWidths),
+                  ...List<Widget>.generate(products.length, (index) {
+                    return _productsTableRow(
+                      product: products[index],
+                      columnWidths: columnWidths,
+                      shaded: index.isOdd,
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _productsTableHeader(List<double> widths) {
+    const columns = <({String label, String? sortKey})>[
+      (label: 'Product', sortKey: 'name'),
+      (label: 'Status', sortKey: 'status'),
+      (label: 'SKU', sortKey: 'sku'),
+      (label: 'Barcode', sortKey: 'barcode'),
+      (label: 'Category', sortKey: 'category'),
+      (label: 'Brand', sortKey: 'brand'),
+      (label: 'Unit', sortKey: 'unit'),
+      (label: 'Action', sortKey: null),
+    ];
+
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      child: Container(
+        height: 48,
+        decoration: const BoxDecoration(color: Color(0xFFF8FAFC)),
+        child: Stack(
+          children: [
+            Row(
+              children: List<Widget>.generate(columns.length, (index) {
+                return _productHeaderCell(
+                  columns[index].label,
+                  widths[index],
+                  sortKey: columns[index].sortKey,
+                );
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _productHeaderCell(String label, double width, {String? sortKey}) {
+    final sortable = sortKey != null;
+    final active = sortKey == _productsSortKey;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.spaceGrotesk(
+              color: const Color(0xFF111827),
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ),
+        if (active) ...[
+          const SizedBox(width: 5),
+          Icon(
+            _productsSortAscending
+                ? Icons.arrow_upward_rounded
+                : Icons.arrow_downward_rounded,
+            size: 13,
+            color: const Color(0xFF64748B),
+          ),
+        ],
+      ],
+    );
+
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: sortable
+              ? InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    setState(() {
+                      if (_productsSortKey == sortKey) {
+                        _productsSortAscending = !_productsSortAscending;
+                      } else {
+                        _productsSortKey = sortKey;
+                        _productsSortAscending = true;
+                      }
+                      _productsPage = 0;
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: content,
+                  ),
+                )
+              : content,
+        ),
+      ),
+    );
+  }
+
+  Widget _productsTableRow({
+    required ProductCatalogProduct product,
+    required List<double> columnWidths,
+    required bool shaded,
+  }) {
+    return SizedBox(
+      height: 76,
+      child: Container(
+        decoration: BoxDecoration(
+          color: shaded ? const Color(0xFFFCFDFF) : Colors.white,
+          border: Border(top: const BorderSide(color: Color(0xFFEFF2F6))),
+        ),
+        child: Row(
+          children: [
+            _productNameCell(product, columnWidths[0]),
+            _productStatusCell(product.isActive, columnWidths[1]),
+            _productTableCell(product.sku, columnWidths[2]),
+            _productTableCell(product.barcode, columnWidths[3]),
+            _productTableCell(product.categoryName, columnWidths[4]),
+            _productTableCell(product.brandName, columnWidths[5]),
+            _productTableCell(product.unitName, columnWidths[6]),
+            _productActionCell(columnWidths[7]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _productStatusCell(bool active, double width) {
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: _productStatusPill(active),
+        ),
+      ),
+    );
+  }
+
+  Widget _productActionCell(double width) {
+    return SizedBox(
+      width: width,
+      child: Center(
+        child: Icon(
+          Icons.more_horiz_rounded,
+          color: const Color(0xFF94A3B8),
+          size: 22,
+        ),
+      ),
+    );
+  }
+
+  Widget _productNameCell(ProductCatalogProduct product, double width) {
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            _productThumbnail(product, size: 42),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    product.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      color: const Color(0xFF111827),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    product.description?.trim().isNotEmpty == true
+                        ? product.description!.trim()
+                        : product.categoryName?.trim().isNotEmpty == true
+                        ? product.categoryName!.trim()
+                        : 'Product catalog item',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      color: const Color(0xFF64748B),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _productTableCell(String? value, double width) {
+    final text = value?.trim();
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Text(
+          text == null || text.isEmpty ? '-' : text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.inter(
+            color: text == null || text.isEmpty
+                ? const Color(0xFFCBD5E1)
+                : const Color(0xFF475569),
+            fontWeight: FontWeight.w600,
+            fontSize: 12,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _productThumbnail(ProductCatalogProduct product, {double size = 78}) {
+    final imageUrls = _resolveProductImageUrls(product);
+    final radius = size >= 80 ? 22.0 : 18.0;
+
+    return _ProductImageTile(imageUrls: imageUrls, size: size, radius: radius);
+  }
+
+  List<String> _resolveProductImageUrls(ProductCatalogProduct product) {
+    final urls = <String>[];
+    final seen = <String>{};
+
+    void addUrl(String? value) {
+      final resolved = _resolveProductImageUrl(value);
+      if (resolved == null || seen.contains(resolved)) return;
+      seen.add(resolved);
+      urls.add(resolved);
+    }
+
+    void addStorageFallback(String? value) {
+      final raw = value?.trim();
+      if (raw == null || raw.isEmpty) return;
+      final uri = Uri.tryParse(raw);
+      final path = uri?.path ?? raw;
+      final storageIndex = path.indexOf('/storage/');
+      if (storageIndex < 0) return;
+      addUrl(path.substring(storageIndex + 1));
+    }
+
+    addUrl(product.imageUrl);
+    addStorageFallback(product.imageUrl);
+    addUrl(product.imagePath);
+
+    return urls;
+  }
+
+  Widget _productStatusPill(bool active) {
+    final color = active ? const Color(0xFF2DBE60) : const Color(0xFF8B5CF6);
+    final background = active
+        ? const Color(0xFFEAF8EF)
+        : const Color(0xFFF2ECFF);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        active ? 'Active' : 'Inactive',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+        style: GoogleFonts.inter(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  String? _resolveProductImageUrl(String? imagePath) {
+    final raw = imagePath?.trim();
+    if (raw == null || raw.isEmpty) return null;
+
+    final uri = Uri.tryParse(raw);
+    if (uri != null && uri.hasScheme) {
+      return _withProductImageRefreshToken(raw);
+    }
+
+    final normalized = raw
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'^/+'), '');
+    final baseUri = Uri.parse(ApiConstants.baseUrl);
+    final publicPath = baseUri.path.replaceFirst(RegExp(r'/api/?$'), '');
+    final basePublicUri = baseUri.replace(path: publicPath);
+    final storagePath = normalized.startsWith('storage/')
+        ? normalized
+        : 'storage/$normalized';
+
+    final resolvedUrl = basePublicUri
+        .replace(
+          path: [
+            basePublicUri.path.replaceFirst(RegExp(r'/+$'), ''),
+            storagePath,
+          ].where((part) => part.isNotEmpty).join('/'),
+        )
+        .toString();
+    return _withProductImageRefreshToken(resolvedUrl);
+  }
+
+  String _withProductImageRefreshToken(String url) {
+    if (_productsImageRefreshToken == 0) return url;
+
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    return uri
+        .replace(
+          queryParameters: {
+            ...uri.queryParameters,
+            'v': _productsImageRefreshToken.toString(),
+          },
+        )
+        .toString();
+  }
+
   Widget _registerProductsSection(bool mobile) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -6341,7 +7769,7 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icons.storefront_rounded,
             onTap: _pickProductBranch,
             enabled: !_isLoadingProductContext,
-            errorText: _productErrorText('branch_id'),
+            errorText: _branchContextErrorText,
           ),
           _registerTextField(
             label: 'Product name',
@@ -6366,7 +7794,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 : _isLoadingProductLookups
                 ? 'Loading categories'
                 : 'Select category',
-            value: _selectedCategoryOption?.displayLabel,
+            controller: _categoryController,
             icon: Icons.category_rounded,
             onTap: _pickCategory,
             onAdd: _selectedProductBranch == null || _isLoadingProductLookups
@@ -6459,7 +7887,7 @@ class _HomeScreenState extends State<HomeScreen> {
       searchHint: 'Search brand',
       options: _brandOptions,
       currentValue: _brandController.text,
-      enableSearch: false,
+      enableSearch: true,
       addLabel: 'Add brand',
       onAddNew: _isCreatingAnyProductLookup ? null : _addNewBrand,
       itemLabelBuilder: (item) => item.displayLabel,
@@ -6486,7 +7914,7 @@ class _HomeScreenState extends State<HomeScreen> {
           searchHint: 'Search category',
           options: _categoryOptions,
           currentValue: _selectedCategoryOption?.displayLabel ?? '',
-          enableSearch: false,
+          enableSearch: true,
           addLabel: 'Add category',
           onAddNew: _isCreatingAnyProductLookup ? null : _addNewCategory,
           itemLabelBuilder: (item) => item.displayLabel,
@@ -6497,6 +7925,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (selectedCategory == null) return;
     setState(() {
       _selectedCategoryOption = selectedCategory;
+      _categoryController.text = selectedCategory.displayLabel;
       _productFieldErrors = _withoutProductErrors(const ['category_id']);
     });
   }
@@ -6511,7 +7940,7 @@ class _HomeScreenState extends State<HomeScreen> {
       searchHint: 'Search unit of measure',
       options: _unitOptions,
       currentValue: _unitController.text,
-      enableSearch: false,
+      enableSearch: true,
       addLabel: 'Add unit',
       onAddNew: _isCreatingAnyProductLookup ? null : _addNewUnitOfMeasure,
       itemLabelBuilder: (item) => item.displayLabel,
@@ -6883,7 +8312,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() => _isCreatingCategory = true);
     final result = await _productCatalogService.createCategory(
-      branchId: branch.id,
+      branchReference: branch.branchReference,
       name: input.name,
       description: input.description,
     );
@@ -6893,8 +8322,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!result.success || result.data == null) {
       setState(() {
         _productFieldErrors = result.errors;
-        _productRegisterNotice = result.message;
-        _lastProductActionSucceeded = false;
       });
       return null;
     }
@@ -6903,9 +8330,8 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _categoryOptions = _mergeLookupOptions(_categoryOptions, item);
       _selectedCategoryOption = item;
+      _categoryController.text = item.displayLabel;
       _productFieldErrors = _withoutProductErrors(const ['category_id']);
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = true;
     });
     await _showProductActionDialog(
       title: 'Category added successfully',
@@ -6931,7 +8357,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() => _isCreatingBrand = true);
     final result = await _productCatalogService.createBrand(
-      branchId: branch.id,
+      branchReference: branch.branchReference,
       name: input.name,
       description: input.description,
     );
@@ -6941,8 +8367,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!result.success || result.data == null) {
       setState(() {
         _productFieldErrors = result.errors;
-        _productRegisterNotice = result.message;
-        _lastProductActionSucceeded = false;
       });
       return null;
     }
@@ -6953,8 +8377,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedBrandOption = item;
       _brandController.text = item.displayLabel;
       _productFieldErrors = _withoutProductErrors(const ['brand_id']);
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = true;
     });
     await _showProductActionDialog(
       title: 'Brand added successfully',
@@ -6982,7 +8404,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() => _isCreatingUnit = true);
     final result = await _productCatalogService.createUnit(
-      branchId: branch.id,
+      branchReference: branch.branchReference,
       name: input.name,
       shortName: input.shortName!,
       description: input.description,
@@ -6993,8 +8415,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!result.success || result.data == null) {
       setState(() {
         _productFieldErrors = result.errors;
-        _productRegisterNotice = result.message;
-        _lastProductActionSucceeded = false;
       });
       return null;
     }
@@ -7005,8 +8425,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedUnitOption = item;
       _unitController.text = item.displayLabel;
       _productFieldErrors = _withoutProductErrors(const ['unit_id']);
-      _productRegisterNotice = null;
-      _lastProductActionSucceeded = true;
     });
     await _showProductActionDialog(
       title: 'Unit added successfully',
@@ -7834,7 +9252,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildProductPhotoPreview() {
     if (_productPhotoBytes != null) {
-      return Image.memory(_productPhotoBytes!, fit: BoxFit.cover);
+      return Padding(
+        padding: const EdgeInsets.all(10),
+        child: Image.memory(
+          _productPhotoBytes!,
+          fit: BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+        ),
+      );
     }
 
     return Column(
@@ -7871,6 +9297,70 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _productPictureClearBackgroundTip() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F3EC),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.1)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Icons.crop_square_rounded,
+                  color: deepPurple.withValues(alpha: 0.18),
+                  size: 30,
+                ),
+                const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: vibrantOrange,
+                  size: 18,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Use a clear background',
+                  style: GoogleFonts.spaceGrotesk(
+                    color: veryDarkPurple,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Place the product on a plain surface with good light. Remove BG is optional after the image opens.',
+                  style: GoogleFonts.inter(
+                    color: veryDarkPurple.withValues(alpha: 0.58),
+                    fontSize: 11,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -8100,6 +9590,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _productPictureClearBackgroundTip(),
+                  ),
+                  const SizedBox(height: 8),
                   ListTile(
                     leading: const Icon(
                       Icons.camera_alt_rounded,
@@ -8146,6 +9641,8 @@ class _HomeScreenState extends State<HomeScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _productPictureClearBackgroundTip(),
+                const SizedBox(height: 10),
                 ListTile(
                   leading: const Icon(
                     Icons.camera_alt_rounded,
@@ -8197,14 +9694,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (_supportsFocusedProductCamera) {
-      final focusedBytes = await Navigator.of(
-        context,
-        rootNavigator: true,
-      ).push<Uint8List>(
-        MaterialPageRoute(builder: (_) => const ProductCameraCaptureScreen()),
-      );
+      final focusedBytes = await Navigator.of(context, rootNavigator: true)
+          .push<Uint8List>(
+            MaterialPageRoute(
+              builder: (_) => const ProductCameraCaptureScreen(),
+            ),
+          );
       if (!mounted || focusedBytes == null) return;
-      _saveProductPhoto(focusedBytes, label: 'Focused camera capture');
+      _saveProductPhoto(
+        focusedBytes,
+        label: 'Focused camera capture',
+        fileName: 'focused-product.jpg',
+      );
       return;
     }
 
@@ -8215,10 +9716,15 @@ class _HomeScreenState extends State<HomeScreen> {
     await _pickProductImageFromSource(ImageSource.gallery);
   }
 
-  void _saveProductPhoto(Uint8List bytes, {required String label}) {
+  void _saveProductPhoto(
+    Uint8List bytes, {
+    required String label,
+    String? fileName,
+  }) {
     setState(() {
       _productPhotoBytes = bytes;
       _productPhotoLabel = label;
+      _productPhotoFileName = fileName ?? label;
     });
   }
 
@@ -8243,6 +9749,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _saveProductPhoto(
         croppedBytes,
         label: source == ImageSource.camera ? 'Camera capture' : file.name,
+        fileName: file.name,
       );
     } catch (_) {
       if (!mounted) return;
@@ -9337,6 +10844,240 @@ class _AnimatedMapDot extends StatefulWidget {
 
   @override
   State<_AnimatedMapDot> createState() => _AnimatedMapDotState();
+}
+
+class _FabricTexturePainter extends CustomPainter {
+  const _FabricTexturePainter({this.onDark = false});
+
+  final bool onDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final lineColor = onDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : veryDarkPurple.withValues(alpha: 0.1);
+    final crossColor = onDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : veryDarkPurple.withValues(alpha: 0.055);
+    final dotColor = onDark
+        ? Colors.white.withValues(alpha: 0.16)
+        : veryDarkPurple.withValues(alpha: 0.16);
+
+    final diagonalPaint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 0.55;
+    for (double x = -size.height; x < size.width; x += 6) {
+      canvas.drawLine(
+        Offset(x, size.height),
+        Offset(x + size.height, 0),
+        diagonalPaint,
+      );
+    }
+
+    final crossPaint = Paint()
+      ..color = crossColor
+      ..strokeWidth = 0.5;
+    for (double x = 0; x < size.width + size.height; x += 10) {
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x - size.height, size.height),
+        crossPaint,
+      );
+    }
+
+    final dotPaint = Paint()..color = dotColor;
+    for (double y = 2; y < size.height; y += 5) {
+      final offset = (y ~/ 5).isEven ? 0.0 : 2.5;
+      for (double x = offset; x < size.width; x += 5) {
+        canvas.drawCircle(Offset(x, y), 0.38, dotPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FabricTexturePainter oldDelegate) {
+    return oldDelegate.onDark != onDark;
+  }
+}
+
+class _ProductImageTile extends StatefulWidget {
+  const _ProductImageTile({
+    required this.imageUrls,
+    required this.size,
+    required this.radius,
+  });
+
+  final List<String> imageUrls;
+  final double size;
+  final double radius;
+
+  @override
+  State<_ProductImageTile> createState() => _ProductImageTileState();
+}
+
+class _ProductImageTileState extends State<_ProductImageTile> {
+  int _imageIndex = 0;
+  String? _scheduledFallbackUrl;
+  String? _visibleImageUrl;
+  String? _loadingImageUrl;
+  late String _imageSignature = widget.imageUrls.join('\n');
+
+  @override
+  void initState() {
+    super.initState();
+    _visibleImageUrl = _currentImageUrl;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProductImageTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    final nextSignature = widget.imageUrls.join('\n');
+    if (nextSignature != _imageSignature) {
+      _imageSignature = nextSignature;
+      _imageIndex = 0;
+      _scheduledFallbackUrl = null;
+      _prepareNextVisibleImage(_currentImageUrl);
+    }
+  }
+
+  String? get _currentImageUrl {
+    if (widget.imageUrls.isEmpty) return null;
+    final safeIndex = _imageIndex.clamp(0, widget.imageUrls.length - 1).toInt();
+    return widget.imageUrls[safeIndex];
+  }
+
+  void _prepareNextVisibleImage(String? nextUrl) {
+    if (nextUrl == _visibleImageUrl) return;
+    _loadingImageUrl = null;
+
+    if (nextUrl == null || _visibleImageUrl == null) {
+      _visibleImageUrl = nextUrl;
+      return;
+    }
+
+    _loadingImageUrl = nextUrl;
+  }
+
+  void _showNextImage(String failedUrl) {
+    if (_imageIndex >= widget.imageUrls.length - 1) return;
+    if (_scheduledFallbackUrl == failedUrl) return;
+
+    _scheduledFallbackUrl = failedUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scheduledFallbackUrl != failedUrl) return;
+      setState(() {
+        _imageIndex += 1;
+        _prepareNextVisibleImage(_currentImageUrl);
+        _scheduledFallbackUrl = null;
+      });
+    });
+  }
+
+  void _handleReplacementImageError(String failedUrl) {
+    if (_scheduledFallbackUrl == failedUrl) return;
+
+    _scheduledFallbackUrl = failedUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scheduledFallbackUrl != failedUrl) return;
+
+      setState(() {
+        if (_loadingImageUrl == failedUrl &&
+            _imageIndex < widget.imageUrls.length - 1) {
+          _imageIndex += 1;
+          _loadingImageUrl = null;
+          _prepareNextVisibleImage(_currentImageUrl);
+        } else if (_loadingImageUrl == failedUrl) {
+          _visibleImageUrl = failedUrl;
+          _loadingImageUrl = null;
+        }
+        _scheduledFallbackUrl = null;
+      });
+    });
+  }
+
+  void _swapInLoadedImage(String imageUrl) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _loadingImageUrl != imageUrl) return;
+      setState(() {
+        _visibleImageUrl = imageUrl;
+        _loadingImageUrl = null;
+      });
+    });
+  }
+
+  Widget _placeholder(IconData icon) {
+    return Center(
+      child: Icon(
+        icon,
+        size: widget.size * 0.42,
+        color: deepPurple.withValues(alpha: 0.42),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasImages = widget.imageUrls.isNotEmpty;
+    final imageUrl = hasImages ? _visibleImageUrl ?? _currentImageUrl : null;
+    final tile = Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F2EA),
+        borderRadius: BorderRadius.circular(widget.radius),
+        border: Border.all(color: deepPurple.withValues(alpha: 0.08)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: imageUrl == null && _loadingImageUrl == null
+          ? _placeholder(Icons.inventory_2_rounded)
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                if (imageUrl != null) _networkProductImage(imageUrl),
+                if (_loadingImageUrl != null)
+                  Opacity(
+                    opacity: 0,
+                    child: _networkProductImage(
+                      _loadingImageUrl!,
+                      swapWhenReady: true,
+                    ),
+                  ),
+              ],
+            ),
+    );
+
+    return tile;
+  }
+
+  Widget _networkProductImage(String imageUrl, {bool swapWhenReady = false}) {
+    return Image.network(
+      imageUrl,
+      key: ValueKey('${swapWhenReady ? 'loading' : 'visible'}-$imageUrl'),
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (swapWhenReady && (wasSynchronouslyLoaded || frame != null)) {
+          _swapInLoadedImage(imageUrl);
+        }
+        return child;
+      },
+      errorBuilder: (_, __, ___) {
+        if (swapWhenReady) {
+          _handleReplacementImageError(imageUrl);
+        } else {
+          _showNextImage(imageUrl);
+        }
+        return swapWhenReady
+            ? const SizedBox.shrink()
+            : _placeholder(
+                _imageIndex < widget.imageUrls.length - 1
+                    ? Icons.image_search_rounded
+                    : Icons.broken_image_rounded,
+              );
+      },
+    );
+  }
 }
 
 class _AnimatedMapDotState extends State<_AnimatedMapDot>

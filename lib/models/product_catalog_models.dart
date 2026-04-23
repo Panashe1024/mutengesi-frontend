@@ -2,11 +2,13 @@ class ProductBranchOption {
   const ProductBranchOption({
     required this.id,
     required this.name,
+    this.branchReference,
     this.businessName,
   });
 
   final int id;
   final String name;
+  final String? branchReference;
   final String? businessName;
 
   String get displayLabel {
@@ -18,11 +20,17 @@ class ProductBranchOption {
   }
 
   factory ProductBranchOption.fromJson(Map<String, dynamic> json) {
+    final id = _parseRequiredInt(
+      json['id'] ?? json['branch_id'],
+      fieldName: 'branch id',
+    );
     return ProductBranchOption(
-      id: _parseRequiredInt(json['id'], fieldName: 'branch id'),
-      name:
-          _pickString(json, const ['branch_name', 'name']) ??
-          'Branch ${json['id']}',
+      id: id,
+      name: _pickString(json, const ['branch_name', 'name']) ?? 'Branch $id',
+      branchReference: _pickString(json, const [
+        'branch_reference',
+        'branchReference',
+      ]),
       businessName: _pickString(json, const [
         'business_name',
         'company_name',
@@ -31,13 +39,26 @@ class ProductBranchOption {
       ]),
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'branch_id': id,
+      if (branchReference != null && branchReference!.trim().isNotEmpty)
+        'branch_reference': branchReference,
+      'branch_name': name,
+      if (businessName != null && businessName!.trim().isNotEmpty)
+        'business_name': businessName,
+    };
+  }
 }
 
 class ProductLookupOption {
   const ProductLookupOption({
     required this.id,
-    required this.branchId,
     required this.name,
+    this.branchId,
+    this.branchReference,
     this.shortName,
     this.slug,
     this.description,
@@ -45,7 +66,8 @@ class ProductLookupOption {
   });
 
   final int id;
-  final int branchId;
+  final int? branchId;
+  final String? branchReference;
   final String name;
   final String? shortName;
   final String? slug;
@@ -63,14 +85,83 @@ class ProductLookupOption {
   factory ProductLookupOption.fromJson(Map<String, dynamic> json) {
     return ProductLookupOption(
       id: _parseRequiredInt(json['id'], fieldName: 'lookup id'),
-      branchId: _parseRequiredInt(
-        json['branch_id'],
-        fieldName: 'lookup branch_id',
-      ),
+      branchId: _parseInt(json['branch_id']),
+      branchReference: _pickString(json, const [
+        'branch_reference',
+        'branchReference',
+      ]),
       name: _pickString(json, const ['name']) ?? 'Unnamed option',
       shortName: _pickString(json, const ['short_name']),
       slug: _pickString(json, const ['slug']),
       description: _pickString(json, const ['description']),
+      isActive: _parseBool(json['is_active']) ?? true,
+    );
+  }
+}
+
+class ProductCatalogProduct {
+  const ProductCatalogProduct({
+    required this.id,
+    required this.name,
+    this.branchReference,
+    this.sku,
+    this.barcode,
+    this.categoryName,
+    this.brandName,
+    this.unitName,
+    this.description,
+    this.imageUrl,
+    this.imagePath,
+    this.isActive = true,
+  });
+
+  final int id;
+  final String name;
+  final String? branchReference;
+  final String? sku;
+  final String? barcode;
+  final String? categoryName;
+  final String? brandName;
+  final String? unitName;
+  final String? description;
+  final String? imageUrl;
+  final String? imagePath;
+  final bool isActive;
+
+  factory ProductCatalogProduct.fromJson(Map<String, dynamic> json) {
+    final id = _parseRequiredInt(json['id'], fieldName: 'product id');
+    return ProductCatalogProduct(
+      id: id,
+      name:
+          _pickString(json, const ['name', 'product_name', 'productName']) ??
+          'Product $id',
+      branchReference: _pickString(json, const [
+        'branch_reference',
+        'branchReference',
+      ]),
+      sku: _pickString(json, const ['sku', 'product_code', 'productCode']),
+      barcode: _pickString(json, const ['barcode', 'bar_code', 'barCode']),
+      categoryName:
+          _pickString(json, const ['category_name', 'categoryName']) ??
+          _pickRelationName(json['category'], const ['name']),
+      brandName:
+          _pickString(json, const ['brand_name', 'brandName']) ??
+          _pickRelationName(json['brand'], const ['name']),
+      unitName:
+          _pickString(json, const ['unit_name', 'unitName']) ??
+          _pickRelationName(json['unit'], const ['name', 'short_name']),
+      description: _pickString(json, const ['description']),
+      imageUrl: _pickString(json, const [
+        'image_url',
+        'imageUrl',
+        'photo_url',
+        'photoUrl',
+      ]),
+      imagePath: _pickString(json, const [
+        'image_path',
+        'imagePath',
+        'picture',
+      ]),
       isActive: _parseBool(json['is_active']) ?? true,
     );
   }
@@ -126,6 +217,27 @@ String? _pickString(Map<String, dynamic> json, List<String> keys) {
     if (value == null) continue;
     final text = value.toString().trim();
     if (text.isNotEmpty) return text;
+  }
+  return null;
+}
+
+String? _pickRelationName(dynamic value, List<String> keys) {
+  if (value is String) {
+    final text = value.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  final map = _normalizeMap(value);
+  if (map == null) return null;
+  return _pickString(map, keys);
+}
+
+Map<String, dynamic>? _normalizeMap(dynamic value) {
+  if (value is Map<String, dynamic>) {
+    return value;
+  }
+  if (value is Map) {
+    return value.map((key, item) => MapEntry(key.toString(), item));
   }
   return null;
 }
